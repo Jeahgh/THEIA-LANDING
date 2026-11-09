@@ -7,6 +7,7 @@ import AvatarUpload from '@/components/profile/AvatarUpload';
 import ToastMessage from '@/components/ui/ToastMessage';
 import { updateProfile } from './actions';
 import { PRIVATE_ROBOTS } from '@/lib/seo';
+import ProfileNavigation from '@/components/profile/ProfileNavigation';
 
 export const dynamic = 'force-dynamic';
 
@@ -50,9 +51,11 @@ export default async function ProfilePage({
     <section className="theia-light-section min-h-screen px-6 pb-16 pt-32 sm:px-8 lg:px-12">
       {toast && <ToastMessage message={toast.message} tone={toast.tone} />}
       <div className="mx-auto max-w-6xl">
-        <div className="mb-10 text-center">
+        <div className="mb-7 text-center">
           <h1 className="text-4xl font-bold text-text-primary sm:text-5xl">Mi perfil</h1>
         </div>
+
+        <ProfileNavigation active="personal" />
 
         <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[0.9fr_1.1fr]">
           <div className="h-fit rounded-2xl p-6 theia-card-glow">

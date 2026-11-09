@@ -34,6 +34,7 @@ model User {
 
   accounts Account[]
   sessions Session[]
+  billingSubscriptions BillingSubscription[]
 }
 
 // Modelos requeridos por Auth.js para login con proveedores OAuth como Google.
@@ -105,6 +106,83 @@ model Plan {
   updatedAt DateTime     @updatedAt
 
   features PlanFeature[]
+  billingSubscriptions BillingSubscription[]
+}
+
+model BillingSubscription {
+  id                 String @id @default(cuid())
+  userId             String
+  user               User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  environment        String @default("sandbox")
+  planId             String?
+  plan               Plan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  planName           String
+  amount             Int
+  currency           String @default("CLP")
+  flowPlanId         String? @unique
+  flowCustomerId     String? @unique
+  flowSubscriptionId String? @unique
+  registerToken      String? @unique
+  autoRenew          Boolean @default(false)
+  authorizedAt       DateTime?
+  cardBrand          String?
+  cardLast4          String?
+  periodStart        DateTime? @db.Date
+  periodEnd          DateTime? @db.Date
+  paidUntil          DateTime? @db.Date
+  cancelAtPeriodEnd  Boolean @default(false)
+  closedAt           DateTime?
+  lockToken          String?
+  lockedUntil        DateTime?
+  lastSyncedAt       DateTime?
+  nextPlanId         String?
+  nextPlanName       String?
+  nextAmount         Int?
+  nextFlowPlanId     String?
+  nextChangeDate     DateTime? @db.Date
+  nextBalance        Decimal? @db.Decimal(14, 2)
+  nextConfirmedAt    DateTime?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  invoices           BillingInvoice[]
+
+  @@index([userId, environment, createdAt])
+}
+
+model BillingInvoice {
+  id                    String @id @default(cuid())
+  subscriptionId        String
+  subscription          BillingSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  environment           String
+  flowInvoiceId         Int
+  flowOrder             String?
+  planName              String
+  amount                Int
+  currency              String @default("CLP")
+  status                BillingInvoiceStatus @default(PENDING)
+  periodStart           DateTime @db.Date
+  periodEnd             DateTime @db.Date
+  dueDate               DateTime @db.Date
+  paidAt                DateTime?
+  paymentMethod         String?
+  fee                   Decimal? @db.Decimal(14, 2)
+  net                   Decimal? @db.Decimal(14, 2)
+  checkoutUrl           String?
+  notificationClaimedAt DateTime?
+  notificationSentAt    DateTime?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([environment, flowInvoiceId])
+  @@unique([environment, flowOrder])
+  @@index([subscriptionId, periodStart])
+  @@index([environment, periodStart, status])
+}
+
+enum BillingInvoiceStatus {
+  PENDING
+  PAID
+  CANCELED
 }
 
 model PlanFeature {

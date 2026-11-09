@@ -60,9 +60,14 @@ export async function updateUser(userId: string, _previous: UserActionState, for
     const error = await prisma.$transaction(async (transaction) => {
       const target = await transaction.user.findUnique({
         where: { id: userId },
-        select: { id: true, role: true, isActive: true },
+        select: { id: true, role: true, isActive: true,
+          billingSubscriptions: { where: { closedAt: null, cancelAtPeriodEnd: false }, select: { id: true }, take: 1 },
+        },
       });
       if (!target) return 'El usuario ya no existe.';
+      if (!isActive && target.billingSubscriptions?.length) {
+        return 'Cancela primero la renovación en Pagos y mensualidades para desactivar esta cuenta.';
+      }
       const removesAdminAccess = target.role === Role.ADMIN && (role !== Role.ADMIN || !isActive);
       if (target.id === actor.id && removesAdminAccess) return 'No puedes quitarte el acceso de administrador.';
       if (removesAdminAccess && await transaction.user.count({ where: { role: Role.ADMIN, isActive: true } }) <= 1) {
@@ -132,6 +137,9 @@ export async function deleteUser(userId: string) {
       return null;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (cause) {
+    if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === 'P2003') {
+      redirect('/admin/usuarios?error=billing-history');
+    }
     if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === 'P2034') {
       redirect('/admin/usuarios?error=conflict');
     }

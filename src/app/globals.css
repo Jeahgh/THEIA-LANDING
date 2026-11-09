@@ -176,3 +176,10 @@
     }
   }
 }
+
+@media print {
+  body:has([data-payment-receipt]) nav,
+  body:has([data-payment-receipt]) footer {
+    display: none !important;
+  }
+}

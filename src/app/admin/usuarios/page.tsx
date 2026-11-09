@@ -33,6 +33,7 @@ const errorMessages: Record<string, string> = {
   'self-delete': 'No puedes borrar tu propia cuenta desde este panel.',
   'last-admin': 'Debe quedar al menos un administrador habilitado.',
   conflict: 'La cuenta cambió mientras la editabas. Revisa los datos e inténtalo de nuevo.',
+  'billing-history': 'Esta cuenta tiene historial de mensualidades. Gestiona su suscripción en Pagos y mensualidades antes de desactivarla.',
 };
 
 function readRoleFilter(value: string | undefined) {

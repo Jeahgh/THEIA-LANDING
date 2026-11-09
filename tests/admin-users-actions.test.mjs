@@ -128,6 +128,13 @@ test('disabling an account through the switch revokes its existing sessions', as
   assert.equal(update.sessionVersion.increment, 1);
 });
 
+test('an account with an ongoing subscription must cancel its renewal before deactivation', async () => {
+  const actions = loadActions({ target: { ...defaultTarget, billingSubscriptions: [{ id: 'ongoing' }] } });
+  const result = await actions.updateUser('target', {}, userForm({ isActive: null }));
+  assert.match(result.error, /Cancela primero la renovación/);
+  assert.equal(actions.calls.some(([type]) => type === 'update'), false);
+});
+
 test('saving an unchanged enabled account keeps its session version', async () => {
   const actions = loadActions();
   assert.ok((await actions.updateUser('target', {}, userForm())).success);

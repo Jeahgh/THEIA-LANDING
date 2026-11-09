@@ -44,7 +44,7 @@ const isRecommendedPlan = (plan: TrainingPlan) =>
 function PlanCard({ plan, canViewPrice }: { plan: TrainingPlan; canViewPrice: boolean }) {
   const visibleFeatures = plan.features.slice(0, 4);
   const recommended = isRecommendedPlan(plan);
-  const planHref = canViewPrice ? '/contacto' : '/login?callbackUrl=%2Fplanes';
+  const planHref = canViewPrice ? '/perfil/mensualidades?plan=' + encodeURIComponent(plan.id) : '/login?callbackUrl=%2Fplanes';
   const priceLabel = getPriceLabel(plan.price);
 
   return (

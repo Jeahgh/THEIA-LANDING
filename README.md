@@ -116,6 +116,7 @@ El contenedor `migrator` aplica únicamente migraciones; el seed es manual.
 ### Documentación
 
 - [Guía de despliegue en servidor](docs/despliegue-servidor.md)
+- [Configurar y probar pagos con Flow](docs/pagos-flow.md)
 - [Resumen técnico del proyecto](docs/resumen-tecnico-theia.md)
 - [Auditoría de seguridad y optimización](docs/auditoria-optimizacion-seguridad.md) y [actualización de seguridad de octubre](docs/correcciones-seguridad-2026-10-23.md)
 - [Laboratorio aislado de seguridad](SECURITY_LAB.md)

@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const contentSecurityPolicy = [
   "object-src 'none'",
   "base-uri 'self'",
-  "form-action 'self'",
+  "form-action 'self' https://sandbox.flow.cl https://www.flow.cl",
   "frame-ancestors 'none'",
 ].join('; ');
 

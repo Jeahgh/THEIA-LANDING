@@ -22,7 +22,7 @@ async function findAdminPages(directory) {
 
 test('every admin page reauthorizes before reading data or redirecting', async () => {
   const pages = await findAdminPages(adminRoot);
-  assert.equal(pages.length, 13, 'Update this test when an admin page is added or removed.');
+  assert.equal(pages.length, 14, 'Update this test when an admin page is added or removed.');
 
   for (const page of pages) {
     const source = await readFile(page, 'utf8');

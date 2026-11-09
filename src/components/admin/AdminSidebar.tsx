@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 
 const adminLinks = [
   { href: '/admin/planes', label: 'Planes' },
+  { href: '/admin/pagos', label: 'Pagos y mensualidades' },
   { href: '/admin/equipo', label: 'Equipo Theia' },
   { href: '/admin/testimonios', label: 'Atletas' },
   { href: '/admin/noticias', label: 'Noticias' },
