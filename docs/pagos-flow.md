@@ -6,14 +6,11 @@ El entorno inicial es Flow Sandbox. Las tablas distinguen los datos de pruebas y
 
 ## Configurar las pruebas locales
 
-Docker debe estar abierto. El comando habitual inicia PostgreSQL local, aplica las migraciones y abre la web.
+Con Docker abierto, inicia PostgreSQL local y la web desde la raíz del proyecto.
 
-```powershell
-npm run db:generate
-npm run dev -- --webpack
+```bash
+docker compose up --build --watch
 ```
-
-El parámetro de Webpack permite trabajar con el servidor local de Windows. La imagen de producción usa Turbopack en Linux.
 
 Añade estas variables a `.env.development.local`.
 
@@ -63,7 +60,7 @@ El registro de tarjeta vuelve por `/api/payments/flow/{subscriptionId}/card`. Se
 
 Para recuperar avisos perdidos y consultar mensualidades pendientes, un programador de tareas puede invocar periódicamente `POST /api/payments/flow/reconcile` con la cabecera `Authorization: Bearer <FLOW_SYNC_SECRET>`. Cada ejecución consulta hasta 20 contratos, empezando por los que llevan más tiempo sin actualizarse. Este proceso consulta los contratos y pagos, mientras Flow se encarga de generar los cargos mensuales.
 
-Puedes generar FLOW_SYNC_SECRET con `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` y guardar el resultado en tu archivo local de variables.
+Puedes generar `FLOW_SYNC_SECRET` con `docker compose exec web node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` y guardar el resultado en tu archivo local de variables.
 
 En localhost puedes usar **Actualizar estado** y **Consultar Flow** desde las dos vistas.
 

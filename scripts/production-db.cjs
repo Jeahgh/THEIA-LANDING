@@ -1,9 +1,11 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { parseEnv } = require('node:util');
 
 const projectRoot = path.resolve(__dirname, '..');
-const environmentFile = path.join(projectRoot, '.env.production-ops.local');
+const environmentFile = process.env.THEIA_PRODUCTION_ENV_FILE
+  || path.join(projectRoot, '.env.production-ops.local');
 const action = process.argv[2];
 const forwardedArgs = process.argv.slice(3);
 const prismaCli = path.join(projectRoot, 'node_modules', 'prisma', 'build', 'index.js');
@@ -13,22 +15,19 @@ function fail(message) {
   process.exit(1);
 }
 
-if (!fs.existsSync(environmentFile)) {
-  fail('Falta .env.production-ops.local. No se realizo ninguna operacion.');
-}
-
-delete process.env.THEIA_PRODUCTION_DATABASE_URL;
-
+let productionEnvironment;
 try {
-  process.loadEnvFile(environmentFile);
+  productionEnvironment = parseEnv(fs.readFileSync(environmentFile, 'utf8'));
 } catch (error) {
-  fail(`No se pudo cargar .env.production-ops.local: ${error.message}`);
+  fail(`No se pudo leer el archivo indicado por THEIA_PRODUCTION_ENV_FILE: ${error.message}`);
 }
 
-const productionDatabaseUrl = process.env.THEIA_PRODUCTION_DATABASE_URL;
+const productionDatabaseUrl = productionEnvironment.THEIA_PRODUCTION_DATABASE_URL
+  || productionEnvironment.DIRECT_URL
+  || productionEnvironment.DATABASE_URL;
 
 if (!productionDatabaseUrl) {
-  fail('Falta THEIA_PRODUCTION_DATABASE_URL en .env.production-ops.local.');
+  fail('Falta DIRECT_URL o DATABASE_URL en el archivo de produccion.');
 }
 
 let parsedUrl;

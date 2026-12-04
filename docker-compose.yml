@@ -1,13 +1,6 @@
-x-app-env: &app-env
-  DATABASE_URL: postgresql://postgres:postgres@db:5432/theia?schema=public
-  DIRECT_URL: postgresql://postgres:postgres@db:5432/theia?schema=public
-  AUTH_URL: http://localhost:3000
-  NEXT_PUBLIC_APP_URL: http://localhost:3000
-  NEXT_TELEMETRY_DISABLED: "1"
-
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16.14-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
     environment:
       POSTGRES_DB: theia
       POSTGRES_USER: postgres
@@ -22,34 +15,58 @@ services:
       timeout: 5s
       retries: 20
 
-  migrate:
-    image: theia-migrator:local
-    build:
-      context: .
-      target: migrator
-    env_file:
-      - .env.development.local
-    environment: *app-env
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: "no"
-
   web:
-    image: theia-web:local
+    image: theia-web:dev
     build:
       context: .
-      target: runner
+      target: development
+    init: true
     env_file:
       - .env.development.local
-    environment: *app-env
+    environment:
+      NODE_ENV: development
+      THEIA_DATABASE_TARGET: container
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/theia?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@db:5432/theia?schema=public
+      AUTH_URL: http://localhost:3000
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
     depends_on:
       db:
         condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
     ports:
       - "127.0.0.1:3000:3000"
+    volumes:
+      - ./public/uploads:/app/public/uploads
+    develop:
+      watch:
+        - action: sync
+          path: ./src
+          target: /app/src
+          initial_sync: true
+          ignore:
+            - generated/prisma/
+        - action: sync
+          path: ./public
+          target: /app/public
+          initial_sync: true
+          ignore:
+            - uploads/
+        - action: rebuild
+          path: ./package.json
+        - action: rebuild
+          path: ./package-lock.json
+        - action: rebuild
+          path: ./prisma
+        - action: rebuild
+          path: ./prisma.config.ts
+        - action: rebuild
+          path: ./next.config.ts
+        - action: rebuild
+          path: ./postcss.config.mjs
+        - action: rebuild
+          path: ./tsconfig.json
+        - action: rebuild
+          path: ./scripts/container-tools.cjs
 
 volumes:
   theia-postgres-data:

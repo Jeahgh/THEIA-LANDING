@@ -14,7 +14,9 @@ generadas. La imagen debe construirse desde un commit identificado.
 
 - Node.js del contenedor: rama 22, versión 22.12 o superior.
 - PostgreSQL accesible solo desde la red privada correspondiente.
-- Variables productivas configuradas en el servidor o secret manager.
+- Un archivo de variables productivas en el VPS o su gestor de secretos. Si el
+  despliegue usa un archivo, `THEIA_PRODUCTION_ENV_FILE` apunta a ese mismo archivo
+  para la web y para las migraciones.
 - Volumen persistente montado en `/app/public/uploads` para no perder archivos.
 - Nginx enviando `Host`, `X-Forwarded-For` y `X-Forwarded-Proto` al contenedor.
 
@@ -77,12 +79,14 @@ npm run db:status:production
 npm run db:deploy:production -- --confirm-production
 ```
 
-Estos dos comandos requieren el archivo operativo existente
-`.env.production-ops.local`; no cargan el seed.
+Define `THEIA_PRODUCTION_ENV_FILE` con la ruta al archivo productivo antes de
+ejecutarlos. El script usa `DIRECT_URL` si está disponible y, en su defecto,
+`DATABASE_URL`. Para instalaciones anteriores, conserva la opción de leer
+`THEIA_PRODUCTION_DATABASE_URL` desde `.env.production-ops.local`.
 
 ## Seed manual y excepcional
 
-En desarrollo sigue disponible `npm run db:seed -- --confirm-seed`. El seed
+En desarrollo usa `docker compose exec web npm run db:seed:container -- --confirm-seed`. El seed
 directo también exige `--confirm-seed`; puede sobrescribir planes y noticias.
 En Docker es necesario
 construir **otro target**, `seeder`, y confirmar su ejecución:

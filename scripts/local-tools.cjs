@@ -98,19 +98,6 @@ console.log(
 );
 
 switch (action) {
-  case 'dev':
-    startDatabase();
-    console.log('THEIA local: aplicando migraciones pendientes...');
-    run(process.execPath, [prismaCli, 'migrate', 'deploy']);
-    console.log('THEIA local: comprobando migraciones...');
-    run(process.execPath, [prismaCli, 'migrate', 'status']);
-    run(process.execPath, [nextCli, 'dev', '--port', '3000', ...forwardedArgs]);
-    break;
-
-  case 'dev:web':
-    run(process.execPath, [nextCli, 'dev', '--port', '3000', ...forwardedArgs]);
-    break;
-
   case 'build':
     run(process.execPath, [nextCli, 'build', ...forwardedArgs], {
       env: { ...process.env, NODE_ENV: 'production', THEIA_DATABASE_TARGET: 'local' },

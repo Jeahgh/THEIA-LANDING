@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 
-FROM node:22-bookworm-slim AS deps
+ARG NODE_IMAGE=node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+FROM ${NODE_IMAGE} AS deps
 
 WORKDIR /app
 
@@ -16,6 +17,19 @@ RUN apt-get update \
 
 COPY package.json package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+
+FROM deps AS development
+
+COPY next.config.ts tsconfig.json postcss.config.mjs prisma.config.ts ./
+COPY scripts/container-tools.cjs ./scripts/container-tools.cjs
+COPY prisma ./prisma
+COPY src ./src
+COPY public ./public
+
+ENV THEIA_CONTAINER_CONTEXT=1
+RUN DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build?schema=public npm run db:generate
+
+CMD ["sh", "-c", "npm run db:deploy:container && exec node node_modules/next/dist/bin/next dev --hostname 0.0.0.0"]
 
 FROM deps AS builder
 
@@ -65,7 +79,7 @@ COPY prisma/seed.mjs ./prisma/seed.mjs
 
 CMD ["npm", "run", "db:seed:container"]
 
-FROM node:22-bookworm-slim AS runner
+FROM ${NODE_IMAGE} AS runner
 
 WORKDIR /app
 

@@ -6,8 +6,7 @@
     "node": ">=22.12 <23"
   },
   "scripts": {
-    "dev": "node scripts/local-tools.cjs dev",
-    "dev:web": "node scripts/local-tools.cjs dev:web",
+    "dev": "docker compose up --build --watch",
     "build": "node scripts/local-tools.cjs build",
     "build:container": "node scripts/container-tools.cjs build",
     "start": "next start",

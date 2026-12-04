@@ -22,7 +22,7 @@ Free publica 3.000 créditos diarios sin tarjeta y permite uso comercial con
 atribución. Autocomplete consume un crédito por petición. Las claves comparten
 la cuota de la cuenta; no crear cuentas/proyectos para eludir límites.
 
-## 2. Local, con Next.js fuera de Docker
+## 2. Desarrollo local con Docker
 
 Añadir a `.env.development.local`, conservando todas sus variables existentes:
 
@@ -33,34 +33,18 @@ GEOAPIFY_API_KEY=TU_CLAVE_LOCAL
 Es una variable privada: nunca usar `NEXT_PUBLIC_`. `.env.example` incluye el
 nombre vacío como referencia. Sin clave se mantiene la escritura manual.
 
-Esta versión añade `20261023000000_add_location_search_usage`, que crea un contador
-sin búsquedas ni datos personales. En una instalación local ya configurada,
-detener el servidor anterior y ejecutar:
+La migración `20261023000000_add_location_search_usage` crea un contador sin
+búsquedas ni datos personales. Después de guardar las variables, detén Compose
+con `Ctrl+C` y vuelve a arrancarlo:
 
 ```bash
-npm run db:generate
-npm run dev
+docker compose up --build --watch
 ```
 
-`dev` inicia PostgreSQL local, aplica migraciones pendientes y levanta Next.js;
-no ejecuta seed. Si ya están aplicadas, basta reiniciar con `npm run dev:web`.
-No sobrescribir `.env.development.local` con la plantilla.
+La web aplica las migraciones pendientes al arrancar y el volumen de PostgreSQL
+conserva los datos locales.
 
-## 3. Local con Docker
-
-El Compose local ya carga `.env.development.local`. Para instalar esta versión:
-
-```bash
-docker compose build migrate web
-docker compose up -d --wait db
-docker compose run --rm --no-deps migrate
-docker compose up -d --no-deps --force-recreate web
-```
-
-Después de cambiar solamente la clave, basta el último comando. `restart` no
-incorpora cambios de variables al contenedor. Conservar todos los volúmenes.
-
-## 4. Ubuntu / producción
+## 3. VPS / producción
 
 Cuando se publique esta rama, construir la nueva imagen y aplicar las migraciones
 con [despliegue-servidor.md](despliegue-servidor.md), sin seed. La migración del
@@ -82,7 +66,7 @@ Cambiar la clave no requiere recompilar ni otra migración. No usar el Compose
 local ni cambiar PostgreSQL, Nginx o Cloudflare para esta configuración. Esta
 revisión no despliega ni activa facturación.
 
-## 5. Probar
+## 4. Probar
 
 1. Iniciar sesión con una cuenta administradora existente.
 2. Abrir **Competencias → Crear competencia → Ubicación**.
@@ -95,7 +79,7 @@ Sin clave se indica que las sugerencias están pendientes de activar. Una clave
 inválida, cuota agotada o fallo de red deja disponible la escritura manual.
 No se imprimen detalles del proveedor ni la URL que contiene la clave.
 
-## 6. Límites y privacidad
+## 5. Límites y privacidad
 
 - Solo ADMIN puede consultar el endpoint; la clave no llega al navegador.
 - Espera de 350 ms tras escribir, cinco sugerencias en español y preferencia

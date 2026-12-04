@@ -9,8 +9,7 @@ Prisma 7 y PostgreSQL. Sitio público: [theiasport.cl](https://theiasport.cl).
 ### Requisitos
 
 - Git.
-- Node.js 22.12 o superior dentro de la versión 22, con npm.
-- Docker Desktop en Windows o macOS; Docker Engine con Compose en Linux.
+- Docker Desktop en Windows o macOS, o Docker Engine en Linux, con Compose 2.32 o superior.
 - Docker en ejecución y los puertos locales 3000 y 5433 disponibles.
 
 ### Abrir el proyecto desde cero
@@ -24,7 +23,7 @@ Prisma 7 y PostgreSQL. Sitio público: [theiasport.cl](https://theiasport.cl).
 
    Abre esa carpeta con tu editor y utiliza su terminal para los siguientes pasos.
 
-2. Crea tu archivo de configuración local desde la plantilla.
+2. Si todavía no tienes `.env.development.local`, créalo desde la plantilla.
 
    En PowerShell:
 
@@ -38,33 +37,31 @@ Prisma 7 y PostgreSQL. Sitio público: [theiasport.cl](https://theiasport.cl).
    cp .env.example .env.development.local
    ```
 
-   Conserva las direcciones locales de la plantilla. Genera un secreto con este
-   comando y pega el resultado como valor de `AUTH_SECRET` en el nuevo archivo:
+   Genera un secreto y pega el resultado como `AUTH_SECRET` en ese archivo.
 
    ```bash
-   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
+   docker compose run --build --rm --no-deps web node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
    ```
 
    La plantilla solo contiene ejemplos para desarrollo. No compartas tu archivo
    de variables ni utilices credenciales de producción.
 
-3. Instala las dependencias, genera el cliente de la base de datos y arranca:
+3. Arranca el entorno de desarrollo.
 
    ```bash
-   npm ci
-   npm run db:generate
-   npm run dev
+   docker compose up --build --watch
    ```
 
-   El último comando inicia PostgreSQL local con Docker, aplica las migraciones
-   pendientes y abre el servidor de desarrollo. Visita
-   [localhost:3000](http://localhost:3000).
+   Docker usa las versiones de Node y PostgreSQL fijadas en el repositorio,
+   instala las dependencias desde `package-lock.json` y genera el cliente Prisma.
+   Cuando PostgreSQL está listo, la web aplica las migraciones pendientes y
+   arranca Next.js. Abre [localhost:3000](http://localhost:3000).
 
 La base local empieza vacía. Para cargar los planes y noticias iniciales, abre
 otra terminal en la misma carpeta y ejecuta, solo si quieres esos datos:
 
 ```bash
-npm run db:seed -- --confirm-seed
+docker compose exec web npm run db:seed:container -- --confirm-seed
 ```
 
 El seed puede sobrescribir contenido del mismo plan o noticia; no se ejecuta
@@ -84,20 +81,19 @@ Puedes recorrer las páginas públicas sin configurar estos servicios:
   puedes escribir la ubicación manualmente. Consulta la
   [guía de Geoapify](docs/geoapify.md).
 
-Reinicia el servidor cuando cambies las variables de entorno.
+Después de editar `.env.development.local`, detén Compose con `Ctrl+C` y vuelve a arrancarlo para cargar las variables.
 
 ### Trabajo habitual
 
-- `npm run dev`: inicia la base local, aplica migraciones y arranca la web.
-- `npm run dev:web`: arranca solo la web si PostgreSQL ya está disponible.
-- `npm run db:status`: comprueba las migraciones locales.
-- `npm run db:stop`: detiene PostgreSQL conservando sus datos.
-- `npm run lint` y `npm test`: revisan el código y ejecutan las pruebas.
-- `npm run build`: compila la aplicación para comprobar el build.
+- `docker compose up --build --watch` inicia PostgreSQL y la web. `npm run dev` ejecuta el mismo comando si ya tienes npm instalado.
+- `docker compose exec web ./node_modules/.bin/prisma migrate status` comprueba las migraciones locales.
+- `docker compose logs -f web` muestra los registros de la web.
 
-Para detener la web, pulsa `Ctrl+C` en su terminal. Para incorporar cambios
-nuevos, detén la web, ejecuta `git pull`, `npm ci`, `npm run db:generate` y
-`npm run dev`.
+Compose sincroniza los cambios en `src` y `public` mientras trabajas. Si cambia
+el archivo de bloqueo o el esquema de Prisma, reconstruye la imagen. Al cambiar
+de rama o incorporar cambios con Git, puedes detener Compose con `Ctrl+C` y
+arrancar de nuevo con el mismo comando. El volumen de PostgreSQL y la carpeta
+local `public/uploads` conservan sus datos. Cada equipo tiene su propia base local.
 
 ### Desarrollo y producción
 
@@ -108,10 +104,14 @@ En desarrollo, Next.js funciona en `localhost:3000` y PostgreSQL en
 `localhost:5433`. En producción, la aplicación utiliza una imagen Docker
 standalone en Ubuntu, detrás de Nginx y Cloudflare, con PostgreSQL privado.
 
-El archivo `docker-compose.yml` del repositorio es exclusivamente local.
-Las variables y la configuración productivas se gestionan en el servidor.
-Los archivos de `public/uploads` requieren un volumen persistente y respaldos.
-El contenedor `migrator` aplica únicamente migraciones; el seed es manual.
+El archivo `docker-compose.yml` del repositorio es exclusivamente local. Usa
+`.env.development.local` en cada equipo y el archivo de variables de producción
+en el VPS. `.env.example` documenta las variables locales para un primer arranque.
+El laboratorio tiene su propia plantilla opcional.
+
+Las migraciones preparan la estructura de la misma base de cada entorno. En local
+se ejecutan al arrancar la web. En el VPS se aplican en el despliegue mediante el
+target `migrator`. Los datos iniciales se cargan mediante el seed manual.
 
 ### Documentación
 
