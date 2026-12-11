@@ -68,5 +68,21 @@ services:
         - action: rebuild
           path: ./scripts/container-tools.cjs
 
+  flow-callback-proxy:
+    profiles: [flow-tunnel]
+    image: theia-web:dev
+    entrypoint: [node, /flow-callback-proxy.cjs]
+    user: node
+    read_only: true
+    volumes:
+      - ./scripts/flow-callback-proxy.cjs:/flow-callback-proxy.cjs:ro
+    depends_on: [web]
+
+  flow-tunnel:
+    profiles: [flow-tunnel]
+    image: cloudflare/cloudflared@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
+    command: [tunnel, --no-autoupdate, --protocol, http2, --url, 'http://flow-callback-proxy:4310']
+    depends_on: [flow-callback-proxy]
+
 volumes:
   theia-postgres-data:

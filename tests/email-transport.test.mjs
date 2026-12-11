@@ -41,6 +41,7 @@ test('SMTP transport has timeouts and blocks file/URL attachment access', async 
       text: 'Test',
       logLabel: 'test',
       devUrl: 'redacted',
+      attachments: [{ filename: 'comprobante.pdf', content: Buffer.from('%PDF-test'), contentType: 'application/pdf' }],
     });
 
     assert.equal(sent, true);
@@ -49,6 +50,8 @@ test('SMTP transport has timeouts and blocks file/URL attachment access', async 
     assert.equal(transportOptions.socketTimeout, 15_000);
     assert.equal(messageOptions.disableFileAccess, true);
     assert.equal(messageOptions.disableUrlAccess, true);
+    assert.equal(messageOptions.attachments[0].filename, 'comprobante.pdf');
+    assert.equal(messageOptions.attachments[0].content.toString(), '%PDF-test');
   } finally {
     nodemailer.createTransport = originalCreateTransport;
     for (const [key, value] of Object.entries(previousEnvironment)) {
@@ -109,10 +112,13 @@ test('the patched SMTP library delivers a multipart message to a local test serv
     assert.equal(await sendEmail({
       to: 'recipient@example.test', subject: 'SMTP compatibility',
       html: '<p>Test message</p>', text: 'Test message', logLabel: 'test', devUrl: 'unused',
+      attachments: [{ filename: 'comprobante.pdf', content: Buffer.from('%PDF-test'), contentType: 'application/pdf' }],
     }), true);
     assert.equal(recipient, 'RCPT TO:<recipient@example.test>');
     assert.match(delivered, /Subject: SMTP compatibility/);
     assert.match(delivered, /Content-Type: multipart\/alternative/);
+    assert.match(delivered, /Content-Type: application\/pdf; name=comprobante.pdf/);
+    assert.match(delivered, /JVBERi10ZXN0/);
     assert.match(delivered, /Test message/);
   } finally {
     for (const [key, value] of Object.entries(previous)) {
@@ -121,5 +127,27 @@ test('the patched SMTP library delivers a multipart message to a local test serv
     }
     for (const socket of sockets) socket.destroy();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('Resend receives PDFs as in-memory Base64 attachments', async (t) => {
+  const previous = { SMTP_HOST: process.env.SMTP_HOST, RESEND_API_KEY: process.env.RESEND_API_KEY };
+  delete process.env.SMTP_HOST;
+  process.env.RESEND_API_KEY = 'test-key';
+  const content = Buffer.from('%PDF-test');
+  const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.resend.com/emails');
+    assert.deepEqual(JSON.parse(options.body).attachments, [{ filename: 'comprobante.pdf', content: content.toString('base64') }]);
+    return new Response('{}');
+  });
+  try {
+    assert.equal(await sendEmail({ to: 'athlete@example.test', subject: 'Pago confirmado', html: '<p>Pago</p>',
+      text: 'Pago', logLabel: 'test', devUrl: 'unused', attachments: [{ filename: 'comprobante.pdf', content, contentType: 'application/pdf' }] }), true);
+    assert.equal(request.mock.callCount(), 1);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });

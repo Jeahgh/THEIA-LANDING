@@ -22,6 +22,20 @@ generadas. La imagen debe construirse desde un commit identificado.
 
 No copies al repositorio archivos `.env`, certificados, backups ni uploads.
 
+## Variables del VPS
+
+| Uso | Variables |
+| --- | --- |
+| Aplicación | `AUTH_SECRET`, `AUTH_URL` y `NEXT_PUBLIC_APP_URL`. Usa el dominio público en las dos URLs. |
+| PostgreSQL | `DATABASE_URL` y `DIRECT_URL` si Prisma necesita una conexión directa distinta para migrar. |
+| Inicio con Google | `AUTH_GOOGLE_ID` y `AUTH_GOOGLE_SECRET`. |
+| Correo SMTP | `EMAIL_FROM`, `SMTP_HOST`, `SMTP_USER` y `SMTP_PASS`. Por defecto, el puerto es `587` y `SMTP_SECURE` se activa con `true` o puerto `465`. Como alternativa, configura `EMAIL_FROM` y `RESEND_API_KEY`. |
+| Integraciones opcionales | `GEOAPIFY_API_KEY` para el buscador de ubicaciones. Consulta la [guía de Flow](pagos-flow.md) para las variables de pagos. |
+
+La imagen fija la versión de Node y define `NEXT_TELEMETRY_DISABLED=1`.
+`NODE_OPTIONS` y `NPM_CONFIG_ENGINE_STRICT` son ajustes de Node y npm que puedes
+configurar si tu despliegue los requiere.
+
 ## Flujo de publicación
 
 1. Selecciona un commit aprobado de `develop` o el commit promovido a `main`.

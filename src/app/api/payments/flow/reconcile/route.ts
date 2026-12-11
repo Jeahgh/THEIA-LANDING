@@ -1,8 +1,10 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { refreshSubscription } from '@/lib/billing';
+import { refreshSubscription, sendPendingReceipts } from '@/lib/billing';
+import { sendPendingBillingNotices } from '@/lib/billing-notices';
 import { getFlowEnvironment } from '@/lib/flow';
+import { verifyCheckoutWithFlow } from '@/lib/billing-checkout';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -17,13 +19,20 @@ export async function POST(request: Request) {
   }
   // Flow genera las mensualidades y realiza los cargos. Esta conciliación
   // recupera estados pendientes o avisos perdidos, sin iniciar nuevos contratos.
-  const subscriptions = await prisma.billingSubscription.findMany({
-    where: { environment: getFlowEnvironment(), flowSubscriptionId: { not: null },
-      OR: [{ closedAt: null }, { lastSyncedAt: { lt: new Date(Date.now() - 24 * 60 * 60_000) } }],
+  const environment = getFlowEnvironment();
+  const [subscriptions, checkouts] = await Promise.all([
+    prisma.billingSubscription.findMany({
+    where: { environment, OR: [{ flowSubscriptionId: { not: null } }, { providerStartDate: { not: null }, closedAt: null }],
+      AND: [{ OR: [{ closedAt: null }, { lastSyncedAt: { lt: new Date(Date.now() - 24 * 60 * 60_000) } }] }],
     },
     orderBy: [{ lastSyncedAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
     take: 20, select: { id: true },
-  });
+    }),
+    prisma.billingCheckout.findMany({ where: { environment, OR: [
+      { status: 'OPEN', OR: [{ flowOrder: { not: null } }, { expiresAt: { lt: new Date(Date.now() - 120_000) } }] },
+      { status: { in: ['EXPIRED', 'REJECTED'] }, flowOrder: { not: null }, createdAt: { gte: new Date(Date.now() - 7 * 24 * 60 * 60_000) } },
+    ] }, orderBy: [{ checkedAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }], take: 12, select: { id: true } }),
+  ]);
   let updated = 0;
   for (const subscription of subscriptions) {
     try {
@@ -34,7 +43,17 @@ export async function POST(request: Request) {
       // ejecución reintenta primero los que llevan más tiempo sin consultar.
     }
   }
-  return NextResponse.json({ checked: subscriptions.length, updated }, {
-    status: updated < subscriptions.length ? 503 : 200, headers: { 'Cache-Control': 'no-store' },
+  for (const checkout of checkouts) {
+    try {
+      await verifyCheckoutWithFlow(checkout.id);
+      updated++;
+    } catch {
+      await prisma.billingCheckout.updateMany({ where: { id: checkout.id }, data: { checkedAt: new Date() } });
+    }
+  }
+  await Promise.all([sendPendingReceipts(), sendPendingBillingNotices()]);
+  const checked = subscriptions.length + checkouts.length;
+  return NextResponse.json({ checked, updated }, {
+    status: updated < checked ? 503 : 200, headers: { 'Cache-Control': 'no-store' },
   });
 }

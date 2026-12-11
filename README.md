@@ -66,7 +66,7 @@ docker compose exec web npm run db:seed:container -- --confirm-seed
 
 El seed puede sobrescribir contenido del mismo plan o noticia; no se ejecuta
 automáticamente. Las fotos cargadas desde administración no se incluyen en Git.
-El panel requiere una cuenta con rol `ADMIN`; el arranque no crea administradores.
+El panel requiere una cuenta con rol `ADMIN`. El rol `COACH` puede consultar las suscripciones y gestionar sus bajas y reactivaciones en Pagos y mensualidades. El arranque no crea administradores.
 
 ### Servicios opcionales
 
@@ -107,7 +107,9 @@ standalone en Ubuntu, detrás de Nginx y Cloudflare, con PostgreSQL privado.
 El archivo `docker-compose.yml` del repositorio es exclusivamente local. Usa
 `.env.development.local` en cada equipo y el archivo de variables de producción
 en el VPS. `.env.example` documenta las variables locales para un primer arranque.
-El laboratorio tiene su propia plantilla opcional.
+Docker Compose define `DATABASE_URL`, `DIRECT_URL`, `AUTH_URL` y
+`NEXT_PUBLIC_APP_URL` para los contenedores locales. La imagen desactiva la
+telemetría de Next.js.
 
 Las migraciones preparan la estructura de la misma base de cada entorno. En local
 se ejecutan al arrancar la web. En el VPS se aplican en el despliegue mediante el

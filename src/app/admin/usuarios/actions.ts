@@ -7,6 +7,7 @@ import { requireAdmin } from '@/lib/authz';
 import { prisma } from '@/lib/prisma';
 import type { CreateUserResult, UserActionState } from '@/lib/admin-user-types';
 import { sendUserPasswordReset } from '@/lib/password-reset';
+import { getEmailVerificationIdentifier, getPasswordResetIdentifier } from '@/lib/email-verification';
 import { consumeRateLimit } from '@/lib/rate-limit';
 
 export async function createUser(formData: FormData): Promise<CreateUserResult> {
@@ -112,7 +113,7 @@ export async function deleteUser(userId: string) {
   const actor = await requireAdmin('/admin/usuarios');
 
   if (userId === actor.id) {
-    redirect('/admin/usuarios?error=self-delete');
+    redirectDeleteError('self-delete');
   }
 
   let error: string | null;
@@ -120,7 +121,10 @@ export async function deleteUser(userId: string) {
     error = await prisma.$transaction(async (transaction) => {
       const target = await transaction.user.findUnique({
         where: { id: userId },
-        select: { id: true, role: true, isActive: true },
+        select: {
+          id: true, role: true, isActive: true, email: true,
+          _count: { select: { billingSubscriptions: true, billingCheckouts: true } },
+        },
       });
 
       if (!target) return 'not-found';
@@ -132,22 +136,40 @@ export async function deleteUser(userId: string) {
         if (activeAdmins <= 1) return 'last-admin';
       }
 
-      // Linked accounts and sessions are removed by the existing cascade relations.
+      if (target._count.billingSubscriptions) return 'billing-history';
+      if (target._count.billingCheckouts) {
+        // Una orden emitida por Flow puede confirmarse tarde. Los intentos abiertos se concilian antes de poder borrarlos.
+        const discarded = await transaction.billingCheckout.deleteMany({ where: {
+          userId, status: { in: ['REJECTED', 'EXPIRED'] }, checkedAt: { not: null },
+          flowOrder: null, checkoutUrl: null, subscriptionId: null, paidAt: null, receivedAmount: null,
+        } });
+        if (discarded.count !== target._count.billingCheckouts) throw new CheckoutHistoryError();
+      }
+      if (target.email) await transaction.verificationToken.deleteMany({ where: {
+        identifier: { in: [getEmailVerificationIdentifier(target.email), getPasswordResetIdentifier(target.email)] },
+      } });
       await transaction.user.delete({ where: { id: userId } });
       return null;
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
   } catch (cause) {
+    if (cause instanceof CheckoutHistoryError) redirectDeleteError('billing-checkout');
     if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === 'P2003') {
-      redirect('/admin/usuarios?error=billing-history');
+      redirectDeleteError('billing-related');
     }
     if (cause instanceof Prisma.PrismaClientKnownRequestError && cause.code === 'P2034') {
-      redirect('/admin/usuarios?error=conflict');
+      redirectDeleteError('conflict');
     }
     throw cause;
   }
 
-  if (error) redirect(`/admin/usuarios?error=${error}`);
+  if (error) redirectDeleteError(error);
 
   revalidatePath('/admin/usuarios');
   redirect('/admin/usuarios?eliminado=1');
+}
+
+class CheckoutHistoryError extends Error {}
+
+function redirectDeleteError(error: string): never {
+  redirect('/admin/usuarios?' + new URLSearchParams({ error, attempt: String(Date.now()) }));
 }

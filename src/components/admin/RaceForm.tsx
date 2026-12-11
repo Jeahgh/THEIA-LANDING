@@ -3,7 +3,7 @@ import AdminToggle from '@/components/admin/AdminToggle';
 import AdminForm, { AdminFormHeading } from '@/components/admin/AdminForm';
 import ImageUploadField from '@/components/admin/ImageUploadField';
 import { getClubDate } from '@/lib/race-schedule';
-import LocationSearchField from '@/components/admin/LocationSearchField';
+import LocationSearchField from '@/components/ui/LocationSearchField';
 
 interface RaceFormProps {
   action: (formData: FormData) => Promise<void>;
@@ -24,7 +24,8 @@ export default function RaceForm({ action, race, submitLabel }: RaceFormProps) {
           <label className="mb-1 block text-sm font-semibold text-text-primary">Nombre</label>
           <input name="name" defaultValue={race?.name} placeholder="Nombre de la competencia" className={fieldClasses} required />
         </div>
-        <LocationSearchField defaultValue={race?.location} searchEnabled={Boolean(process.env.GEOAPIFY_API_KEY?.trim())} className={fieldClasses} />
+        <LocationSearchField name="location" label="Ubicación" searchUrl="/api/admin/locations" placeholder="Ciudad, recinto o dirección"
+          defaultValue={race?.location} searchEnabled={Boolean(process.env.GEOAPIFY_API_KEY?.trim())} className={fieldClasses} />
         <div>
           <label className="mb-1 block text-sm font-semibold text-text-primary">Fecha</label>
           <input name="date" type="date" defaultValue={date} className={fieldClasses} required />

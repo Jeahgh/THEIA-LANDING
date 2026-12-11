@@ -35,6 +35,41 @@ model User {
   accounts Account[]
   sessions Session[]
   billingSubscriptions BillingSubscription[]
+  billingCheckouts BillingCheckout[]
+  billingPaymentMethods BillingPaymentMethod[]
+  billingProfile BillingProfile?
+  billingRequests BillingRequest[] @relation("BillingRequestOwner")
+  reviewedBillingRequests BillingRequest[] @relation("BillingRequestReviewer")
+  adjustedBillingInvoices BillingInvoice[] @relation("BillingInvoiceAdmin")
+  billingAgreements BillingAgreement[] @relation("BillingAgreementAthlete")
+  recordedBillingAgreements BillingAgreement[] @relation("BillingAgreementAdmin")
+  billingEvents BillingEvent[] @relation("BillingEventAthlete")
+  recordedBillingEvents BillingEvent[] @relation("BillingEventActor")
+  recordedFlowDeposits BillingFlowDeposit[]
+}
+
+model BillingProfile {
+  userId  String @id
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name    String?
+  address String?
+  city    String?
+  region  String?
+  country String?
+}
+
+model BillingPaymentMethod {
+  id             String   @id
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  environment    String
+  flowCustomerId String?  @unique
+  registerToken  String?  @unique
+  cardBrand      String?
+  cardLast4      String?
+  createdAt      DateTime @default(now())
+
+  @@index([userId, environment, createdAt])
 }
 
 // Modelos requeridos por Auth.js para login con proveedores OAuth como Google.
@@ -97,6 +132,7 @@ model Plan {
   excerpt   String       @db.Text
   idealFor  String?      @db.Text
   price     Int
+  annualPrice Int?
   currency  String       @default("CLP")
   imageUrl  String
   imageAlt  String
@@ -107,6 +143,7 @@ model Plan {
 
   features PlanFeature[]
   billingSubscriptions BillingSubscription[]
+  billingCheckouts BillingCheckout[]
 }
 
 model BillingSubscription {
@@ -118,7 +155,10 @@ model BillingSubscription {
   plan               Plan? @relation(fields: [planId], references: [id], onDelete: SetNull)
   planName           String
   amount             Int
+  billingCycle       BillingCycle @default(MONTHLY)
   currency           String @default("CLP")
+  startedOn          DateTime? @db.Date
+  commercialTerms    BillingCommercialTerms?
   flowPlanId         String? @unique
   flowCustomerId     String? @unique
   flowSubscriptionId String? @unique
@@ -130,6 +170,8 @@ model BillingSubscription {
   periodStart        DateTime? @db.Date
   periodEnd          DateTime? @db.Date
   paidUntil          DateTime? @db.Date
+  providerStartDate  DateTime? @db.Date
+  providerEndedAt    DateTime?
   cancelAtPeriodEnd  Boolean @default(false)
   closedAt           DateTime?
   lockToken          String?
@@ -138,15 +180,74 @@ model BillingSubscription {
   nextPlanId         String?
   nextPlanName       String?
   nextAmount         Int?
+  nextBillingCycle   BillingCycle?
   nextFlowPlanId     String?
   nextChangeDate     DateTime? @db.Date
   nextBalance        Decimal? @db.Decimal(14, 2)
   nextConfirmedAt    DateTime?
+  nextCommercialTerms BillingCommercialTerms?
+  providerReplacementPending Boolean @default(false)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
   invoices           BillingInvoice[]
+  checkout           BillingCheckout?
+  replacementCheckouts BillingCheckout[] @relation("ReplacedBillingSubscription")
 
   @@index([userId, environment, createdAt])
+}
+
+enum BillingCycle {
+  MONTHLY
+  ANNUAL
+}
+
+enum BillingCommercialTerms {
+  CATALOGUE
+  CUSTOM
+  SCHOLARSHIP
+}
+
+model BillingCheckout {
+  id             String @id @default(cuid())
+  userId         String
+  user           User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  environment    String
+  planId         String?
+  plan           Plan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  planName       String
+  billingCycle   BillingCycle
+  amount         Int
+  status         BillingCheckoutStatus @default(OPEN)
+  expiresAt      DateTime
+  termsAcceptedAt DateTime
+  flowOrder      String?
+  checkoutUrl    String?
+  subscriptionId String? @unique
+  subscription   BillingSubscription? @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  replacesSubscriptionId String?
+  replacesSubscription BillingSubscription? @relation("ReplacedBillingSubscription", fields: [replacesSubscriptionId], references: [id], onDelete: Restrict)
+  paidAt         DateTime?
+  receivedAmount Int?
+  paymentMethod  String?
+  fee            Decimal? @db.Decimal(14, 2)
+  net            Decimal? @db.Decimal(14, 2)
+  reviewReason   String?
+  reviewedAt     DateTime?
+  checkedAt      DateTime?
+  createdAt      DateTime @default(now())
+
+  @@unique([environment, flowOrder])
+  @@index([userId, environment, status])
+  @@index([environment, status, checkedAt])
+  @@index([environment, paidAt])
+}
+
+enum BillingCheckoutStatus {
+  OPEN
+  REJECTED
+  EXPIRED
+  PAID
+  REVIEW
 }
 
 model BillingInvoice {
@@ -154,12 +255,15 @@ model BillingInvoice {
   subscriptionId        String
   subscription          BillingSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
   environment           String
-  flowInvoiceId         Int
+  flowInvoiceId         Int?
   flowOrder             String?
   planName              String
   amount                Int
   currency              String @default("CLP")
   status                BillingInvoiceStatus @default(PENDING)
+  isObligation          Boolean @default(true)
+  reviewReason          String?
+  reviewedAt            DateTime?
   periodStart           DateTime @db.Date
   periodEnd             DateTime @db.Date
   dueDate               DateTime @db.Date
@@ -170,6 +274,12 @@ model BillingInvoice {
   checkoutUrl           String?
   notificationClaimedAt DateTime?
   notificationSentAt    DateTime?
+  adminAdjustmentKind   BillingAdjustmentKind?
+  adminAdjustmentNote   String? @db.Text
+  adminPaymentDate      DateTime? @db.Date
+  adminAdjustedAt       DateTime?
+  adminAdjustedById     String?
+  adminAdjustedBy       User? @relation("BillingInvoiceAdmin", fields: [adminAdjustedById], references: [id], onDelete: SetNull)
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
@@ -177,12 +287,116 @@ model BillingInvoice {
   @@unique([environment, flowOrder])
   @@index([subscriptionId, periodStart])
   @@index([environment, periodStart, status])
+  @@index([environment, paidAt])
+  @@index([environment, adminAdjustedAt])
 }
 
 enum BillingInvoiceStatus {
   PENDING
   PAID
   CANCELED
+  WAIVED
+}
+
+enum BillingAdjustmentKind {
+  TRANSFER
+  OTHER_PAYMENT
+  WAIVER
+}
+
+model BillingAgreement {
+  id          String @id @default(cuid())
+  environment String
+  userId      String
+  user        User @relation("BillingAgreementAthlete", fields: [userId], references: [id], onDelete: Restrict)
+  actorId     String
+  actor       User @relation("BillingAgreementAdmin", fields: [actorId], references: [id], onDelete: Restrict)
+  kind        BillingAgreementKind
+  effectiveFrom DateTime @db.Date
+  effectiveUntil DateTime? @db.Date
+  amount      Int?
+  note        String @db.Text
+  createdAt   DateTime @default(now())
+
+  @@index([environment, userId, effectiveFrom])
+}
+
+enum BillingAgreementKind {
+  SPECIAL_RATE
+  SCHOLARSHIP
+  PAUSE
+  EXTENSION
+  INSTALLMENT
+}
+
+model BillingEvent {
+  id          String @id @default(cuid())
+  environment String
+  userId      String
+  user        User @relation("BillingEventAthlete", fields: [userId], references: [id], onDelete: Restrict)
+  actorId     String?
+  actor       User? @relation("BillingEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+  kind        String
+  reference   String
+  detail      Json?
+  createdAt   DateTime @default(now())
+  notificationClaimedAt DateTime?
+  notificationSentAt    DateTime?
+
+  @@index([environment, userId, createdAt])
+  @@index([environment, kind, notificationSentAt, createdAt], map: "BillingEvent_pending_notification_idx")
+}
+
+model BillingFlowDeposit {
+  id          String @id @default(cuid())
+  environment String
+  settlementId String
+  expectedAmount Int
+  depositedAmount Int
+  depositedOn DateTime @db.Date
+  bankReference String
+  actorId     String
+  actor       User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now())
+
+  @@unique([environment, settlementId])
+  @@index([environment, depositedOn])
+}
+
+model BillingRequest {
+  id          String @id @default(cuid())
+  userId      String
+  user        User @relation("BillingRequestOwner", fields: [userId], references: [id], onDelete: Cascade)
+  environment String
+  kind        BillingRequestKind
+  status      BillingRequestStatus @default(PENDING)
+  period      DateTime? @db.Date
+  detail      String @db.Text
+  reply       String? @db.Text
+  reviewerId  String?
+  reviewer    User? @relation("BillingRequestReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  reviewedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([userId, environment, createdAt])
+  @@index([environment, status, createdAt])
+  @@index([environment, reviewedAt])
+}
+
+enum BillingRequestKind {
+  BILLING
+  SCHOLARSHIP
+  EXTENSION
+  INSTALLMENT
+  PAUSE
+  PLAN_CHANGE
+  OTHER
+}
+
+enum BillingRequestStatus {
+  PENDING
+  RESOLVED
+  REJECTED
 }
 
 model PlanFeature {

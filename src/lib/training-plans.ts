@@ -2,6 +2,7 @@ import type { TrainingPlan } from '@/types';
 import { unstable_cache } from 'next/cache';
 import { PUBLIC_CACHE_TAGS, PUBLIC_CONTENT_REVALIDATE_SECONDS } from '@/lib/cache-tags';
 import { prisma } from '@/lib/prisma';
+import { catalogueAnnualPrice, getFlowEnvironment } from '@/lib/flow';
 
 const formatPrice = (amount: number, currency: string) => {
   if (currency === 'CLP') {
@@ -26,6 +27,7 @@ const getCachedTrainingPlans = unstable_cache(
         category: true,
         name: true,
         price: true,
+        annualPrice: true,
         currency: true,
         modality: true,
         excerpt: true,
@@ -44,6 +46,9 @@ const getCachedTrainingPlans = unstable_cache(
       category: plan.category === 'RUNNING' ? 'running' : 'triatlon',
       name: plan.name,
       price: formatPrice(plan.price, plan.currency),
+      monthlyClp: plan.currency === 'CLP' ? plan.price : undefined,
+      annualClp: plan.currency === 'CLP' ? catalogueAnnualPrice(plan) : null,
+      isTestAnnualPrice: getFlowEnvironment() === 'sandbox' && plan.annualPrice === null,
       modality: plan.modality,
       excerpt: plan.excerpt,
       idealFor: plan.idealFor ?? '',

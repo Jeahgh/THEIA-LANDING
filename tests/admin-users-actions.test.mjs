@@ -24,10 +24,11 @@ function userForm(values = {}) {
   return form;
 }
 
-function loadActions({ target = defaultTarget, admins = 2, denied = false, conflict = false, limited = false, delivery = true, deliveryError = false } = {}) {
+function loadActions({ target = defaultTarget, admins = 2, denied = false, conflict = false, limited = false, delivery = true, deliveryError = false,
+  discardedCheckouts = 0 } = {}) {
   const calls = [];
   const user = {
-    findUnique: async () => target,
+    findUnique: async () => target && { _count: { billingSubscriptions: 0, billingCheckouts: 0 }, ...target },
     count: async () => admins,
     delete: async ({ where }) => calls.push(['delete', where.id]),
     update: async ({ data }) => calls.push(['update', data]),
@@ -38,6 +39,7 @@ function loadActions({ target = defaultTarget, admins = 2, denied = false, confl
       calls.push(['isolation', options.isolationLevel]);
       if (conflict) throw new DatabaseConflict();
       return callback({ user,
+        billingCheckout: { deleteMany: async ({ where }) => { calls.push(['discard-checkouts', where]); return { count: discardedCheckouts }; } },
         verificationToken: { deleteMany: async () => calls.push(['clear-tokens']) },
         account: { deleteMany: async () => calls.push(['unlink-google']) },
       });
@@ -68,7 +70,7 @@ function loadActions({ target = defaultTarget, admins = 2, denied = false, confl
     } },
   };
   const exports = {};
-  vm.runInNewContext(compiled, { exports, require: (name) => {
+  vm.runInNewContext(compiled, { exports, URLSearchParams, require: (name) => {
     assert.ok(name in modules, `Unexpected dependency: ${name}`);
     return modules[name];
   } });
@@ -118,6 +120,28 @@ test('a transaction conflict reports a retry message without deleting a user', a
   const actions = loadActions({ conflict: true });
   await assert.rejects(actions.deleteUser('target'), /error=conflict/);
   assert.deepEqual(actions.calls, [['authorize'], ['isolation', 'Serializable']]);
+});
+
+test('account deletion protects contracts and payment orders, but permits removing confirmed unused attempts', async () => {
+  const subscription = loadActions({ target: { ...defaultTarget, _count: { billingSubscriptions: 1, billingCheckouts: 0 } } });
+  await assert.rejects(subscription.deleteUser('target'), /error=billing-history/);
+  assert.equal(subscription.calls.some(([action]) => action === 'delete'), false);
+
+  const target = { ...defaultTarget, _count: { billingSubscriptions: 0, billingCheckouts: 1 } };
+  const order = loadActions({ target });
+  await assert.rejects(order.deleteUser('target'), /error=billing-checkout/);
+  assert.equal(order.calls.some(([action]) => action === 'delete'), false);
+
+  const unused = loadActions({ target, discardedCheckouts: 1 });
+  await assert.rejects(unused.deleteUser('target'), /eliminado=1/);
+  const [, condition] = unused.calls.find(([action]) => action === 'discard-checkouts');
+  assert.equal(condition.flowOrder, null);
+  assert.equal(condition.subscriptionId, null);
+  assert.equal(condition.paidAt, null);
+  assert.equal(condition.checkedAt.not, null);
+  assert.deepEqual(Array.from(condition.status.in), ['REJECTED', 'EXPIRED']);
+  assert.equal(unused.calls.some(([action]) => action === 'clear-tokens'), true);
+  assert.equal(unused.calls.some(([action]) => action === 'delete'), true);
 });
 
 test('disabling an account through the switch revokes its existing sessions', async () => {

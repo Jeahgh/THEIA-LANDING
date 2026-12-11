@@ -32,7 +32,7 @@ export default function ToastMessage({
   return (
     <div
       className={`fixed right-4 top-24 z-[120] flex w-[calc(100vw-2rem)] max-w-sm items-start gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-2xl shadow-brand-navy/15 sm:right-6 ${toneClasses[tone]}`}
-      role="status"
+      role={tone === 'error' ? 'alert' : 'status'}
     >
       <span className="min-w-0 flex-1 leading-relaxed">{message}</span>
       <button

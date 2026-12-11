@@ -20,6 +20,7 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  serverExternalPackages: ['pdfkit'],
   poweredByHeader: false,
   async headers() {
     return [

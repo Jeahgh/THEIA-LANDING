@@ -31,7 +31,7 @@ export function flowPaymentDate(value: string) {
   return new Date(instant);
 }
 
-export function verifyFlowInvoice(
+export function verifyFlowInvoicePeriod(
   invoice: FlowInvoice,
   subscription: { flowSubscriptionId: string | null; flowCustomerId: string | null },
 ) {
@@ -45,15 +45,26 @@ export function verifyFlowInvoice(
   const periodStart = flowDate(invoice.period_start);
   const periodEnd = flowDate(invoice.period_end);
   if (periodEnd < periodStart) throw new BillingError('El período de Flow no es válido.');
+  return { periodStart, periodEnd, dueDate: flowDate(invoice.due_date) };
+}
+
+export function verifyFlowInvoice(invoice: FlowInvoice, subscription: Parameters<typeof verifyFlowInvoicePeriod>[1]) {
+  const dates = verifyFlowInvoicePeriod(invoice, subscription);
   if (invoice.status === 1) {
     const payment = invoice.payment;
-    if (!payment || payment.status !== 2 || !Number.isSafeInteger(payment.flowOrder) || payment.flowOrder <= 0 ||
+    if (isOutsidePayment(invoice)) {
+      flowDate(invoice.outsidePayment.date);
+    } else if (!payment || payment.status !== 2 || !Number.isSafeInteger(payment.flowOrder) || payment.flowOrder <= 0 ||
         Number(payment.amount) !== Number(invoice.amount) || payment.currency !== 'CLP' ||
         Number(payment.paymentData?.amount) !== Number(invoice.amount) || payment.paymentData?.currency !== 'CLP') {
       throw new BillingError('Flow todavía no ha confirmado un pago válido para esta mensualidad.');
     }
   }
-  return { periodStart, periodEnd, dueDate: flowDate(invoice.due_date) };
+  return dates;
+}
+
+export function isOutsidePayment(invoice: FlowInvoice): invoice is FlowInvoice & { outsidePayment: NonNullable<FlowInvoice['outsidePayment']> } {
+  return invoice.status === 1 && invoice.payment?.status !== 2 && Boolean(invoice.outsidePayment?.date);
 }
 
 export function paymentMatchesInvoice(payment: FlowPayment, invoice: FlowInvoice) {

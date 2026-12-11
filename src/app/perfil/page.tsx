@@ -4,10 +4,13 @@ import { requireActiveUser } from '@/lib/authz';
 import { prisma } from '@/lib/prisma';
 import PasswordResetButton from '@/components/profile/PasswordResetButton';
 import AvatarUpload from '@/components/profile/AvatarUpload';
+import BillingDetailsFields from '@/components/profile/BillingDetailsFields';
+import BillingSubmit from '@/components/profile/BillingSubmit';
 import ToastMessage from '@/components/ui/ToastMessage';
 import { updateProfile } from './actions';
+import { updateBillingDetails } from './mensualidades/actions';
 import { PRIVATE_ROBOTS } from '@/lib/seo';
-import ProfileNavigation from '@/components/profile/ProfileNavigation';
+import styles from '@/components/profile/BillingWorkspace.module.css';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +22,7 @@ export const metadata: Metadata = {
 export default async function ProfilePage({
   searchParams,
 }: {
-  searchParams: Promise<{ updated?: string; error?: string }>;
+  searchParams: Promise<{ updated?: string; error?: string; facturacion?: string }>;
 }) {
   const currentUser = await requireActiveUser('/perfil');
 
@@ -33,6 +36,7 @@ export default async function ProfilePage({
         image: true,
         phone: true,
         createdAt: true,
+        billingProfile: { select: { name: true, address: true, city: true, region: true, country: true } },
       },
     }),
   ]);
@@ -41,31 +45,31 @@ export default async function ProfilePage({
 
   let toast: { message: string; tone?: 'success' | 'error' | 'info' } | null = null;
 
-  if (params.updated) {
+  if (params.facturacion === 'guardada') {
+    toast = { message: 'Datos de facturación guardados.' };
+  } else if (params.facturacion === 'error') {
+    toast = { message: 'Revisa los datos de facturación e inténtalo nuevamente.', tone: 'error' };
+  } else if (params.updated) {
     toast = { message: 'Perfil actualizado.' };
   } else if (params.error) {
     toast = { message: 'Revisa los datos ingresados.', tone: 'error' };
   }
 
   return (
-    <section className="theia-light-section min-h-screen px-6 pb-16 pt-32 sm:px-8 lg:px-12">
+    <section className={styles.accountCanvas + ' min-h-screen px-5 pb-16 pt-28 sm:px-8 lg:pt-32'}>
       {toast && <ToastMessage message={toast.message} tone={toast.tone} />}
-      <div className="mx-auto max-w-6xl">
-        <div className="mb-7 text-center">
-          <h1 className="text-4xl font-bold text-text-primary sm:text-5xl">Mi perfil</h1>
-        </div>
-
-        <ProfileNavigation active="personal" />
+      <div className={styles.profileWorkspace}>
+        <h1 className={styles.profileTitle}>Mi perfil</h1>
 
         <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[0.9fr_1.1fr]">
-          <div className="h-fit rounded-2xl p-6 theia-card-glow">
+          <div className={styles.surface + ' h-fit p-6'}>
             <AvatarUpload image={user.image} name={user.name} />
 
             <div className="mt-8 border-t border-border-subtle pt-6">
               <dl className="space-y-4 text-sm">
                 <div className="flex justify-between gap-4">
                   <dt className="text-text-muted">Email</dt>
-                  <dd className="font-semibold text-text-primary">{user.email}</dd>
+                  <dd className="min-w-0 break-all text-right font-semibold text-text-primary">{user.email}</dd>
                 </div>
                 <div className="flex justify-between gap-4">
                   <dt className="text-text-muted">Miembro desde</dt>
@@ -75,7 +79,7 @@ export default async function ProfilePage({
             </div>
           </div>
 
-          <div className="rounded-2xl p-6 theia-card-glow sm:p-8">
+          <div className={styles.surface + ' p-6 sm:p-8'}>
             <form action={updateProfile}>
               <h2 className="text-2xl font-bold text-text-primary">Datos personales</h2>
               <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2">
@@ -84,7 +88,7 @@ export default async function ProfilePage({
                   <input id="name" name="name" defaultValue={user.name ?? ''} className="w-full rounded-xl border border-border-subtle px-4 py-3 outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/15" required />
                 </div>
                 <div>
-                  <label htmlFor="phone" className="mb-1 block text-sm font-semibold text-text-primary">Telefono</label>
+                  <label htmlFor="phone" className="mb-1 block text-sm font-semibold text-text-primary">Teléfono</label>
                   <input id="phone" name="phone" defaultValue={user.phone ?? ''} className="w-full rounded-xl border border-border-subtle px-4 py-3 outline-none focus:border-brand-blue focus:ring-2 focus:ring-brand-blue/15" placeholder="+56 9..." />
                 </div>
                 <div className="sm:col-span-2">
@@ -93,16 +97,21 @@ export default async function ProfilePage({
                 </div>
               </div>
 
-              <button className="mt-7 rounded-xl bg-brand-blue px-6 py-3 font-semibold text-white shadow-md shadow-brand-blue/20 transition-all hover:-translate-y-0.5 hover:bg-brand-blue-vivid">
-                Guardar datos
-              </button>
+              <div className="mt-6 flex items-stretch justify-end gap-2 sm:gap-3">
+                <PasswordResetButton />
+                <button type="submit" className={`${styles.profileAction} ${styles.saveProfileAction}`}>Guardar datos</button>
+              </div>
             </form>
-
-            <div className="my-8 border-t border-border-subtle" />
-
-            <PasswordResetButton />
           </div>
         </div>
+        <section id="facturacion" className="mt-8 scroll-mt-24 border-t border-border-subtle pt-6 sm:mt-10" aria-labelledby="billing-profile-title">
+          <h2 id="billing-profile-title" className="text-xl font-bold text-brand-navy">Datos de facturación</h2>
+          {user.email && <p className="my-3 break-words text-sm text-text-secondary">Correo de facturación · {user.email}</p>}
+          <form action={updateBillingDetails} className="mt-4 max-w-2xl space-y-4">
+            <BillingDetailsFields details={user.billingProfile} name={user.name} />
+            <div className="flex justify-end"><BillingSubmit tone="green">Guardar datos de facturación</BillingSubmit></div>
+          </form>
+        </section>
       </div>
     </section>
   );

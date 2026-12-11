@@ -37,6 +37,7 @@ type EmailPayload = {
   logLabel: string;
   devUrl: string;
   replyTo?: string;
+  attachments?: { filename: string; content: Buffer; contentType: 'application/pdf' }[];
 };
 
 function escapeEmailHtml(value: string) {
@@ -48,7 +49,92 @@ function escapeEmailHtml(value: string) {
     .replace(/'/g, '&#039;');
 }
 
-export async function sendEmail({ to, subject, html, text, logLabel, devUrl, replyTo }: EmailPayload) {
+function renderBillingEmail({ title, paragraphs, buttonLabel, url, requestsUrl, details = [] }: {
+  title: string; paragraphs: string[]; buttonLabel: string; url: string; requestsUrl: string; details?: string[][];
+}) {
+  const rows = details.map(([label, value]) => `<tr>
+    <th scope="row" align="left" style="padding:7px 12px;font-weight:normal;color:#46566a">${escapeEmailHtml(label)}</th>
+    <td style="padding:7px 12px;overflow-wrap:anywhere">${escapeEmailHtml(value)}</td>
+  </tr>`).join('');
+  return {
+    subject: `THEIA: ${title}`,
+    text: [title, '', ...paragraphs, '', ...details.map(([label, value]) => `${label} — ${value}`), '', buttonLabel, url,
+      '', 'Si necesitas ayuda, puedes enviar una solicitud desde tu perfil.', requestsUrl, '', 'Saludos,', 'Equipo THEIA'].join('\n'),
+    html: `<div lang="es" style="padding:28px 14px;font-family:Arial,sans-serif;line-height:1.55;color:#14283f">
+      <table role="presentation" width="100%" align="center" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td style="padding:12px 8px">
+        <p style="margin:0 0 28px;font-size:27px;font-weight:bold;letter-spacing:2px">THEIA</p>
+        <h1 style="margin:0 0 16px;font-size:23px;line-height:1.25">${escapeEmailHtml(title)}</h1>
+        ${paragraphs.map((paragraph) => `<p style="margin:0 0 14px">${escapeEmailHtml(paragraph)}</p>`).join('')}
+        ${rows ? `<table aria-label="Resumen del pago" width="100%" cellspacing="0" style="background:#f3f6fa;font-size:14px">${rows}</table>` : ''}
+        <p style="margin:22px 0 24px"><a href="${escapeEmailHtml(url)}" style="display:inline-block;padding:11px 17px;border-radius:6px;background:#126149;color:#fff;font-weight:bold;text-decoration:none">${escapeEmailHtml(buttonLabel)}</a></p>
+        <p>Si necesitas ayuda, puedes <a href="${escapeEmailHtml(requestsUrl)}" style="color:#12519a">enviar una solicitud</a> desde tu perfil.</p>
+        <p style="margin-bottom:0">Saludos,<br>Equipo THEIA</p>
+      </td></tr></table></div>`,
+  };
+}
+
+export function renderPaymentReceiptEmail({ plan, amount, period, paidOn, paidTime, url }: {
+  plan: string;
+  amount: string;
+  period: string;
+  paidOn: string | null;
+  paidTime: string | null;
+  url: string;
+}) {
+  return renderBillingEmail({
+    title: 'Pago confirmado', url, buttonLabel: 'Descargar comprobante', requestsUrl: new URL('/perfil/solicitudes', url).href,
+    paragraphs: ['Adjuntamos tu comprobante de pago en PDF. También puedes consultarlo desde Mis mensualidades.'],
+    details: [
+      ['Importe pagado', amount], ['Plan', plan],
+      ...(paidOn ? [['Fecha del pago', paidTime ? `${paidOn} · ${paidTime}` : paidOn]] : []),
+      ['Período pagado', period],
+    ],
+  });
+}
+
+export function renderOverduePaymentReminderEmail({ name, plan, amount, dueOn, url, canPay }: {
+  name: string | null; plan: string; amount: string | null; dueOn: string | null; url: string; canPay: boolean;
+}) {
+  const firstName = name?.trim().split(/\s+/)[0];
+  return renderBillingEmail({
+    title: 'Recordatorio de pago vencido', url, buttonLabel: canPay ? 'Pagar plan' : 'Regularizar suscripción',
+    requestsUrl: new URL('/perfil/solicitudes', url).href,
+    paragraphs: [
+      firstName ? `Hola, ${firstName}.` : 'Hola.',
+      `Te recordamos que tu suscripción a ${plan} está vencida. Puedes regularizarla para retomar tu plan de entrenamiento en THEIA.`,
+    ],
+    details: [['Plan', plan], ...(dueOn ? [['Vencimiento', dueOn]] : []), ...(amount ? [['Importe pendiente', amount]] : [])],
+  });
+}
+
+export const billingNoticeTitles = {
+  enabled: 'Renovación automática activada',
+  disabled: 'Renovación automática desactivada',
+  ended: 'Baja del plan confirmada',
+} as const;
+
+export function renderBillingNoticeEmail({ kind, plan, accessUntil, scheduled, origin }: {
+  kind: keyof typeof billingNoticeTitles; plan: string; accessUntil: string | null; scheduled: boolean; origin: string;
+}) {
+  const requestsUrl = new URL('/perfil/solicitudes', origin).href;
+  const url = new URL('/perfil/mensualidades', origin).href;
+  const title = billingNoticeTitles[kind];
+  if (kind === 'ended') {
+    const access = accessUntil ? `Puedes seguir usando tu plan hasta el ${accessUntil}.` :
+      scheduled ? 'Conservarás el acceso hasta que termine el período vigente.' : 'Tu suscripción ya finalizó.';
+    return renderBillingEmail({ title, requestsUrl, url, buttonLabel: 'Renovar plan',
+      paragraphs: [scheduled ? `Confirmamos la baja de ${plan} al finalizar el período vigente.` : `Confirmamos la baja de ${plan}.`,
+        access, 'Si decides volver, puedes revisar las opciones de renovación en tu perfil.'],
+    });
+  }
+  const enabled = kind === 'enabled';
+  return renderBillingEmail({ title, requestsUrl, url, buttonLabel: 'Gestionar renovación',
+    paragraphs: enabled ? [`Activamos la renovación automática de ${plan}. Los próximos períodos se cobrarán con tu tarjeta registrada.`]
+      : [`Desactivamos la renovación automática de ${plan}. Puedes pagar las próximas mensualidades manualmente desde tu perfil.`],
+  });
+}
+
+export async function sendEmail({ to, subject, html, text, logLabel, devUrl, replyTo, attachments }: EmailPayload) {
   const apiKey = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM ?? 'Theia <onboarding@resend.dev>';
   const smtpHost = process.env.SMTP_HOST;
@@ -78,6 +164,7 @@ export async function sendEmail({ to, subject, html, text, logLabel, devUrl, rep
       html,
       text,
       replyTo,
+      attachments,
       disableFileAccess: true,
       disableUrlAccess: true,
     });
@@ -91,7 +178,9 @@ export async function sendEmail({ to, subject, html, text, logLabel, devUrl, rep
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ from, to, subject, html, text, reply_to: replyTo }),
+      body: JSON.stringify({ from, to, subject, html, text, reply_to: replyTo,
+        attachments: attachments?.map(({ filename, content }) => ({ filename, content: content.toString('base64') })),
+      }),
       signal: AbortSignal.timeout(15_000),
     });
 

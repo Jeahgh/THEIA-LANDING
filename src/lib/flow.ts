@@ -4,6 +4,23 @@ export type FlowEnvironment = 'sandbox' | 'production';
 
 export class BillingError extends Error {}
 
+export class FlowCallbackUnavailableError extends BillingError {
+  constructor() {
+    super('El retorno seguro de Flow no está disponible por ahora. Inténtalo nuevamente en unos minutos.');
+  }
+}
+
+export class FlowApiError extends BillingError {
+  readonly status: number;
+  readonly providerCode?: number;
+
+  constructor(status: number, providerCode?: number) {
+    super('Flow no pudo completar la operación.');
+    this.status = status;
+    this.providerCode = providerCode;
+  }
+}
+
 export function getFlowEnvironment(): FlowEnvironment {
   const environment = process.env.FLOW_ENVIRONMENT ?? 'sandbox';
   if (environment !== 'sandbox' && environment !== 'production') {
@@ -21,7 +38,8 @@ export function getFlowConfiguration() {
     publicUrl = new URL(process.env.FLOW_PUBLIC_URL ?? '');
     if (publicUrl.protocol !== 'https:' || publicUrl.username || publicUrl.password ||
         publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash ||
-        /^(localhost|127\.|0\.|10\.|192\.168\.|\[)/.test(publicUrl.hostname)) {
+        /^(localhost|127\.|0\.|10\.|192\.168\.|\[)/.test(publicUrl.hostname) ||
+        (environment === 'production' && /(?:^|\.)trycloudflare\.com\.?$/.test(publicUrl.hostname))) {
       throw new Error();
     }
   } catch {
@@ -39,6 +57,31 @@ export function getFlowConfiguration() {
   };
 }
 
+const callbackHeader = 'X-Theia-Flow-Callback';
+const probeId = 'flowcallbackprobe';
+const callbackPaths = {
+  card: ['/api/payments/flow/' + probeId + '/card'],
+  checkout: ['/api/payments/flow/checkout/' + probeId + '/confirm', '/api/payments/flow/checkout/' + probeId + '/return'],
+  renewal: ['/api/payments/flow/' + probeId + '/confirm'],
+};
+
+export function flowCallbackProbe() {
+  return new Response(null, { status: 204, headers: { [callbackHeader]: '1', 'Cache-Control': 'no-store' } });
+}
+
+export async function assertFlowCallbacksReachable(origin: string, kind: keyof typeof callbackPaths) {
+  try {
+    await Promise.all(callbackPaths[kind].map(async (path) => {
+      const response = await fetch(origin + path, {
+        method: 'HEAD', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
+      });
+      if (response.status !== 204 || response.headers.get(callbackHeader) !== '1') throw new Error();
+    }));
+  } catch {
+    throw new FlowCallbackUnavailableError();
+  }
+}
+
 export function isFlowConfigured() {
   try {
     getFlowConfiguration();
@@ -46,6 +89,21 @@ export function isFlowConfigured() {
   } catch {
     return false;
   }
+}
+
+export function isAnnualBillingEnabled() {
+  return getFlowEnvironment() === 'sandbox' || process.env.FLOW_ANNUAL_BILLING_ENABLED === 'true';
+}
+
+export function catalogueAnnualPrice(plan: { price: number; annualPrice: number | null }) {
+  if (!isAnnualBillingEnabled()) return null;
+  if (plan.annualPrice !== null) return plan.annualPrice;
+  const testPrice = plan.price * 12;
+  return getFlowEnvironment() === 'sandbox' && testPrice <= 2_147_483_647 ? testPrice : null;
+}
+
+export function canEnrollAutoRenew() {
+  return getFlowEnvironment() === 'sandbox' || process.env.FLOW_AUTO_RENEW_ENABLED === 'true';
 }
 
 export function signFlowParameters(parameters: Record<string, string>, secret: string) {
@@ -75,7 +133,7 @@ export async function flowRequest<T>(
       method,
       headers: method === 'POST' ? { 'Content-Type': 'application/x-www-form-urlencoded' } : undefined,
       body: method === 'POST' ? body.toString() : undefined,
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(path === 'payment/create' ? 30_000 : 15_000),
       redirect: 'error',
       cache: 'no-store',
     });
@@ -83,7 +141,8 @@ export async function flowRequest<T>(
     throw new BillingError('Flow no respondió. Usa Actualizar estado para comprobar la operación antes de repetirla.');
   }
   if (!response.ok) {
-    throw new BillingError('Flow no pudo completar la operación. Revisa las credenciales y los servicios habilitados en tu cuenta de Flow.');
+    const error = await response.json().catch(() => null) as { code?: number } | null;
+    throw new FlowApiError(response.status, Number.isInteger(error?.code) ? error?.code : undefined);
   }
   try {
     const data = await response.json();
@@ -111,6 +170,8 @@ export type FlowPayment = {
   status: number;
   currency: string;
   amount: number;
+  requestDate?: string;
+  pending_info?: { media?: string; date?: string } | null;
   paymentData?: {
     date?: string;
     amount?: number;
@@ -133,11 +194,14 @@ export type FlowInvoice = {
   due_date: string;
   status: number;
   payment?: FlowPayment | null;
+  outsidePayment?: { date: string; comment?: string } | null;
   paymentLink?: string;
 };
 
 export type FlowSubscription = {
   subscriptionId: string;
+  external_subscription_id?: string | null;
+  subscription_start?: string | null;
   customerId: string;
   planId: string;
   status: number;
@@ -151,11 +215,12 @@ export type FlowSubscription = {
 export type FlowCustomer = {
   customerId: string;
   externalId: string;
+  pay_mode?: 'manual' | 'auto';
   creditCardType?: string;
   last4CardDigits?: string;
 };
 
-export type FlowPlan = { planId: string; amount: number; currency: string; name: string };
+export type FlowPlan = { planId: string; amount: number; currency: string; name: string; interval: number; interval_count: number };
 
 export type FlowList<T> = { data: T[]; hasMore: number };
 

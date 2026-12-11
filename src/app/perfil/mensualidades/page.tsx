@@ -1,223 +1,361 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import ProfileNavigation from '@/components/profile/ProfileNavigation';
+import { redirect } from 'next/navigation';
+import type { Prisma } from '@/generated/prisma';
+import BillingStatusRefresh from '@/components/profile/BillingStatusRefresh';
 import BillingSubmit from '@/components/profile/BillingSubmit';
+import PaymentResult from '@/components/profile/PaymentResult';
+import styles from '@/components/profile/BillingWorkspace.module.css';
+import ToastMessage from '@/components/ui/ToastMessage';
 import { requireActiveUser } from '@/lib/authz';
+import { checkoutResultPath, checkoutServicePeriod } from '@/lib/billing-checkout';
 import { prisma } from '@/lib/prisma';
-import { getFlowEnvironment, isFlowConfigured } from '@/lib/flow';
-import { formatBillingDate, formatClp, invoiceLabel, invoiceTone, subscriptionLabel } from '@/lib/billing-format';
+import { catalogueAnnualPrice, getFlowEnvironment, isFlowConfigured } from '@/lib/flow';
+import { additionalCardNotice, billingToday, billingVatBasisPoints, canReplaceExpiredSubscription, formatBillingDate, formatBillingMonth, formatClp, isBillingCycle, renewalNotice, subscriptionLabel } from '@/lib/billing-format';
 import { PRIVATE_ROBOTS } from '@/lib/seo';
-import {
-  startMySubscription, refreshMySubscription, enableAutoRenew, disableAutoRenew,
-  cancelMySubscription, previewMyPlanChange, confirmMyPlanChange, cancelMyPlanChange,
-} from './actions';
+import { cancelMyPlanChange, confirmMyPlanChange, payMyOverduePlan, startMySubscription } from './actions';
+import { BillingDetailsEditor } from './billing-dialog';
+import { PaymentCardMenu } from './payment-card-menu';
+import { CardRegistration, cardRegistrationTerms, PaymentCard } from './payment-method-controls';
+import PlanCheckout from './plan-checkout';
+import PlanManagementMenu from './plan-management-menu';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'Mis mensualidades', robots: PRIVATE_ROBOTS };
 
+const invoicesPerPage = 5;
+const transactionOrder: Prisma.BillingInvoiceOrderByWithRelationInput[] = [
+  { paidAt: { sort: 'desc', nulls: 'last' } }, { periodStart: 'desc' }, { createdAt: 'desc' }, { id: 'desc' },
+];
+
+function transactionDate(invoice: { paidAt: Date | null; periodStart: Date; paymentMethod: string | null }) {
+  if (!invoice.paidAt) return formatBillingDate(invoice.periodStart);
+  const localDate = invoice.paymentMethod === 'MANUAL_TRANSFER' || invoice.paymentMethod === 'OUTSIDE_FLOW';
+  return formatBillingDate(localDate ? invoice.paidAt : billingToday(invoice.paidAt));
+}
+
 export default async function MonthlyPaymentsPage({ searchParams }: {
-  searchParams: Promise<{ plan?: string; error?: string; notice?: string }>;
+  searchParams: Promise<{ plan?: string | string[]; cycle?: string | string[]; payment?: string; error?: string | string[]; notice?: string | string[]; pagina?: string | string[] }>;
 }) {
-  const user = await requireActiveUser('/perfil/mensualidades');
+  const params = await searchParams;
+  const selected = typeof params.plan === 'string' ? params.plan : '';
+  const checkoutQuery = selected ? new URLSearchParams({ plan: selected, ...(isBillingCycle(params.cycle) && { cycle: params.cycle }) }) : null;
+  const user = await requireActiveUser('/perfil/mensualidades' + (checkoutQuery ? '?' + checkoutQuery.toString() : ''));
   const environment = getFlowEnvironment();
+  const previousError = params.error === 'No pudimos completar la operación. Inténtalo nuevamente en unos minutos.';
+  if (selected && (params.payment === 'failed' || previousError)) {
+    const cycle = isBillingCycle(params.cycle) ? params.cycle : undefined;
+    const paid = await prisma.billingCheckout.findFirst({ where: {
+      userId: user.id, environment, status: 'PAID', ...(cycle && { billingCycle: cycle }),
+      OR: [{ planId: selected }, { plan: { slug: selected } }],
+      subscription: { closedAt: null, paidUntil: { gte: new Date(billingToday() + 'T00:00:00Z') } },
+    }, select: { id: true } });
+    if (paid) redirect(checkoutResultPath(paid.id));
+    const query = new URLSearchParams({ plan: selected, ...(cycle && { cycle }) });
+    return <PaymentResult outcome="failed" backHref={'/perfil/mensualidades?' + query.toString()} />;
+  }
   const configured = isFlowConfigured();
-  const [params, subscription, invoices, plans] = await Promise.all([
-    searchParams,
+  const invoiceScope = { subscription: { userId: user.id }, environment };
+  const paidInvoices = { ...invoiceScope, status: 'PAID' as const };
+  const [subscription, invoiceCount, plan, details] = await Promise.all([
     prisma.billingSubscription.findFirst({
       where: { userId: user.id, environment }, orderBy: { createdAt: 'desc' },
-      include: { invoices: { orderBy: { periodStart: 'desc' }, take: 12 } },
+      include: { plan: { select: { slug: true, isActive: true, currency: true, price: true } } },
     }),
-    prisma.billingInvoice.findMany({
-      where: { subscription: { userId: user.id }, environment },
-      orderBy: [{ periodStart: 'desc' }, { createdAt: 'desc' }], take: 36,
-    }),
-    prisma.plan.findMany({
-      where: { isActive: true, currency: 'CLP', price: { gte: 350 } },
-      orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }],
-      include: { features: { orderBy: { sortOrder: 'asc' }, take: 3 } },
+    selected ? 0 : prisma.billingInvoice.count({ where: paidInvoices }),
+    selected ? prisma.plan.findFirst({
+      where: { isActive: true, currency: 'CLP', price: { gte: 350 }, OR: [{ slug: selected }, { id: selected }] },
+      select: { id: true, name: true, price: true, modality: true, annualPrice: true },
+    }) : null,
+    prisma.billingProfile.findUnique({
+      where: { userId: user.id }, select: { name: true, address: true, city: true, region: true, country: true },
     }),
   ]);
-  const label = subscriptionLabel(subscription);
-  const active = label === 'Activa' || label === 'Finaliza al vencer';
-  const canChange = configured && active && !subscription?.closedAt && !subscription?.cancelAtPeriodEnd;
-  const canStart = !subscription || (Boolean(subscription.closedAt) && !active);
-  const pendingInvoices = invoices.filter((invoice) => invoice.status === 'PENDING');
-  const currentInvoice = subscription?.invoices[0];
-  const message = params.error || params.notice;
-  const authorizedAmount = subscription?.nextConfirmedAt ? subscription.nextAmount! : subscription?.amount ?? 0;
+  const historyPages = Math.max(1, Math.ceil(invoiceCount / invoicesPerPage));
+  const requestedPage = typeof params.pagina === 'string' ? Number(params.pagina) : 1;
+  const historyPage = Number.isSafeInteger(requestedPage) ? Math.max(1, Math.min(requestedPage, historyPages)) : 1;
+  const historyHref = (page: number) => '/perfil/mensualidades?pagina=' + page + '#historial';
+  const state = subscriptionLabel(subscription);
+  const isCurrent = state === 'Activa' || state === 'Finaliza al vencer';
+  const needsRenewal = state === 'Pendiente de renovación';
+  const formerPlan = state === 'Cancelada' && Boolean(subscription?.paidUntil || subscription?.startedOn);
+  const canReactivate = configured && state === 'Cancelada';
+  const previousPlan = subscription?.plan;
+  const restartHref = subscription && previousPlan?.isActive && previousPlan.currency === 'CLP' && previousPlan.price >= 350
+    ? '/perfil/mensualidades?' + new URLSearchParams({ plan: previousPlan.slug, cycle: subscription.billingCycle }) : '/planes';
+  const openSubscription = subscription && !subscription.closedAt ? subscription : null;
+  const canChooseNew = configured && Boolean(openSubscription && canReplaceExpiredSubscription(openSubscription));
+  const assigned = Boolean(openSubscription?.startedOn);
+  const showPlan = isCurrent || assigned || needsRenewal || formerPlan;
+  if (selected && (isCurrent || assigned && !canChooseNew)) redirect('/perfil/mensualidades');
+  const canChange = isCurrent && openSubscription !== null && openSubscription.amount > 0 && !openSubscription.cancelAtPeriodEnd;
+  const canChooseChange = canChange && configured && !subscription?.nextFlowPlanId && !subscription?.providerEndedAt;
+  const canManage = (configured && (canChange || needsRenewal && openSubscription && !openSubscription.cancelAtPeriodEnd)) ||
+    (isCurrent && openSubscription?.amount === 0);
+  const showBilling = !selected && (showPlan || invoiceCount > 0);
+  const [invoices, previousCards, pending, additionalCards, pendingCard] = await Promise.all([
+    invoiceCount ? prisma.billingInvoice.findMany({
+      where: paidInvoices,
+      orderBy: transactionOrder,
+      skip: (historyPage - 1) * invoicesPerPage,
+      take: invoicesPerPage,
+      select: { id: true, paidAt: true, periodStart: true, planName: true, amount: true, paymentMethod: true, reviewReason: true },
+    }) : [],
+    !selected && subscription ? prisma.billingSubscription.findMany({
+      where: { userId: user.id, environment, id: { not: subscription.id }, cardLast4: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, planName: true, cardBrand: true, cardLast4: true, autoRenew: true },
+    }) : [],
+    !selected && subscription && !subscription.closedAt ? prisma.billingInvoice.findMany({
+      where: { ...invoiceScope, subscriptionId: subscription.id, status: 'PENDING', isObligation: true },
+      orderBy: [{ periodStart: 'asc' }, { id: 'asc' }],
+      select: { id: true, adminAdjustmentKind: true, periodStart: true, amount: true },
+    }) : [],
+    !selected && subscription ? prisma.billingPaymentMethod.findMany({
+      where: { userId: user.id, environment, cardLast4: { not: null } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, cardBrand: true, cardLast4: true },
+    }) : [],
+    !selected && configured ? prisma.billingPaymentMethod.findFirst({
+      where: { userId: user.id, environment, registerToken: { not: null }, cardLast4: null }, select: { id: true },
+    }) : null,
+  ]);
+  const billingAddress = [details?.address, details?.city, details?.region, details?.country].filter(Boolean).join(', ');
+  const checkoutAction = configured && (!openSubscription || canChooseNew || !openSubscription.nextFlowPlanId) ? startMySubscription : undefined;
+  const checkoutMessage = !configured ? 'La contratación en línea no está disponible por ahora.' :
+    openSubscription?.nextFlowPlanId ? 'Tienes un cambio de plan en curso.' : 'Podrás contratar cuando termine el período vigente.';
+  const checkoutSubscription = openSubscription?.paidUntil ? {
+    planId: openSubscription.planId,
+    amount: openSubscription.amount, cycle: openSubscription.billingCycle,
+    canResume: !openSubscription.autoRenew && !openSubscription.cancelAtPeriodEnd && !openSubscription.providerEndedAt,
+    canReplace: canChooseNew,
+    providerEnded: Boolean(openSubscription.providerEndedAt),
+  } : null;
+  const error = typeof params.error === 'string' ? params.error : '';
+  const notice = typeof params.notice === 'string' ? params.notice : '';
+  const vatBps = billingVatBasisPoints(process.env.BILLING_PRICE_VAT_BPS, environment === 'sandbox');
+  const today = billingToday();
+  const upcomingRenewal = isCurrent && openSubscription?.paidUntil && !openSubscription.periodEnd && !openSubscription.cancelAtPeriodEnd &&
+    !openSubscription.providerReplacementPending && openSubscription.providerStartDate &&
+    openSubscription.providerStartDate.toISOString().slice(0, 10) > today ? openSubscription.providerStartDate : null;
+  const firstPeriods = selected ? {
+    monthlyEnd: formatBillingDate(checkoutServicePeriod(today, 'MONTHLY').end),
+    annualEnd: formatBillingDate(checkoutServicePeriod(today, 'ANNUAL').end),
+  } : null;
+  const payable = configured && !subscription?.autoRenew && !subscription?.providerEndedAt ? pending.filter((invoice) => !invoice.adminAdjustmentKind) : [];
+  const paymentHref = payable.length === 1 ? '/perfil/mensualidades/pagar/' + payable[0].id : null;
+  const payFromCatalogue = needsRenewal && canChooseNew && openSubscription?.providerEndedAt && restartHref !== '/planes';
+  const paymentLabel = needsRenewal ? 'Pagar plan' : 'Pagar';
+  const paymentClass = needsRenewal ? styles.monthlyAction : styles.primaryLink;
+  const paymentLink = paymentHref ? (
+    <a href={paymentHref} target="_blank" rel="noopener noreferrer" className={paymentClass}>{paymentLabel} <span className="sr-only">(abre otra pestaña)</span></a>
+  ) : payable.length > 1 ? (
+    <details id="pago-del-plan">
+      <summary className={paymentClass + ' cursor-pointer'}>{paymentLabel}</summary>
+      <ul className="mt-2 space-y-2 text-sm">
+        {payable.map((invoice) => <li key={invoice.id}>
+          <a href={'/perfil/mensualidades/pagar/' + invoice.id} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-blue hover:underline">
+            {formatBillingMonth(invoice.periodStart)} · {formatClp(invoice.amount)} <span className="sr-only">(abre otra pestaña)</span>
+          </a>
+        </li>)}
+      </ul>
+    </details>
+  ) : null;
+  const renewalAction = formerPlan ? (
+    canReactivate && restartHref !== '/planes'
+      ? <Link href={restartHref} className={styles.monthlyAction}>Pagar plan</Link>
+      : <Link href="/planes" className={styles.secondaryLink}>Ver planes</Link>
+  ) : payFromCatalogue && !paymentLink ? (
+    <Link href={restartHref} className={styles.monthlyAction}>Pagar plan</Link>
+  ) : needsRenewal && openSubscription && configured && !openSubscription.providerEndedAt && !paymentLink ? (
+    <form id="pago-del-plan" action={payMyOverduePlan}>
+      <input type="hidden" name="subscriptionId" value={openSubscription.id} />
+      <BillingSubmit className={styles.monthlyAction}>{openSubscription.autoRenew ? 'Consultar pago' : 'Pagar plan'}</BillingSubmit>
+    </form>
+  ) : null;
+  const alertPaymentHref = paymentHref ?? (payFromCatalogue && !paymentLink ? restartHref : paymentLink || renewalAction ? '#pago-del-plan' : null);
+  const emptyHistoryAlign = showPlan ? '' : ' text-center';
+  const hasPaymentCards = Boolean(subscription?.cardLast4 || additionalCards.length || previousCards.length);
+  const principalCard = Boolean(openSubscription && !openSubscription.providerEndedAt);
+  const registration = canManage && openSubscription ? cardRegistrationTerms(openSubscription, configured) : null;
+  const registerCard = registration && openSubscription ? <CardRegistration subscriptionId={openSubscription.id} terms={registration} /> : null;
+  const addressSearchEnabled = Boolean(process.env.GEOAPIFY_API_KEY?.trim());
 
   return (
-    <section className="theia-light-section min-h-screen px-4 pb-20 pt-28 sm:px-8 lg:px-12 lg:pt-32">
-      <div className="mx-auto max-w-6xl">
-        <h1 className="mb-7 text-center text-3xl font-bold text-text-primary sm:text-4xl">Mi perfil</h1>
-        <ProfileNavigation active="billing" />
-        {message && <p role={params.error ? 'alert' : 'status'} className={'mb-6 rounded-xl border px-5 py-4 text-sm ' +
-          (params.error ? 'border-red-200 bg-red-50 text-red-700' : 'border-blue-200 bg-blue-50 text-blue-800')}>{message.slice(0, 400)}</p>}
-
-        <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-brand-blue">Tu entrenamiento, al día</p>
-            <h2 className="mt-2 text-2xl font-bold text-brand-navy sm:text-3xl">Mis mensualidades</h2>
-            <p className="mt-2 text-sm text-text-secondary">Tu plan, tus próximos pagos y todos tus comprobantes en un solo lugar.</p>
-          </div>
-          {environment === 'sandbox' && <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800">Entorno de pruebas · Flow</span>}
-        </div>
-
-        {!configured && <div className="mb-6 rounded-xl border border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-900">
-          Los pagos se están preparando. Puedes consultar los planes y sus precios. La contratación estará disponible al configurar la conexión con Flow.
-        </div>}
-        {params.plan && !plans.some((plan) => plan.slug === params.plan) && <p className="mb-6 rounded-xl border border-border-subtle bg-white p-5 text-sm text-text-secondary">
-          El plan seleccionado requiere confirmar su disponibilidad o su precio. <Link href="/contacto" className="font-semibold text-brand-blue underline">Contactar al club</Link>
+    <section id={selected ? undefined : 'gestion-del-plan'} className={(selected ? styles.accountCanvas : styles.monthlyCanvas) + ' min-h-screen px-5 pb-16 pt-28 sm:px-8 lg:pt-32'}>
+      <div className={selected ? styles.profileWorkspace : styles.monthlyWorkspace}>
+        {!selected && <h1 id="renovar" className={styles.profileTitle + ' scroll-mt-28 lg:scroll-mt-32'}>Mis mensualidades</h1>}
+        {!selected && needsRenewal && <p role="status" className={styles.overdueNotice}>
+          Tu suscripción está vencida. {alertPaymentHref && <a href={alertPaymentHref} className="font-bold underline underline-offset-2">Regularizar pago</a>}
         </p>}
+        {error && <p role="alert" className="mb-6 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">{error.slice(0, 400)}</p>}
+        {!error && notice && <ToastMessage key={notice} message={notice.slice(0, 400)} duration={3500}
+          tone={notice === renewalNotice.enabled || notice === renewalNotice.disabled || notice === additionalCardNotice ? 'success' : 'info'} />}
+        <BillingStatusRefresh watching={Boolean(configured && pending.length)}
+          recoveringCard={Boolean(!selected && configured && openSubscription?.registerToken && !openSubscription.cancelAtPeriodEnd)}
+          recoveringAdditionalCard={Boolean(pendingCard)} />
 
-        <div className="grid gap-5 lg:grid-cols-[1.35fr_1fr]">
-          <div className="rounded-2xl bg-brand-navy p-6 text-white shadow-lg shadow-brand-navy/10 sm:p-8">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-blue-200">Mi suscripción</p>
-              <span className={'rounded-full px-3 py-1 text-xs font-bold ' + (active ? 'bg-emerald-400/15 text-emerald-200' : 'bg-white/10 text-white/80')}>{label}</span>
-            </div>
-            <h3 className="mt-6 break-words text-2xl font-bold text-white">{subscription?.planName ?? 'Elige tu próximo desafío'}</h3>
-            <p className="mt-3 text-3xl font-bold">{subscription ? formatClp(subscription.amount) : 'Entrena con THEIA'}
-              {subscription && <span className="ml-2 text-sm font-normal text-blue-100">CLP / mes</span>}
-            </p>
-            <p className="mt-4 text-sm leading-relaxed text-blue-100">
-              {subscription ? 'Ciclo mensual desde tu contratación. Tu período se activa con el pago confirmado por Flow.' :
-                'Selecciona un plan para contratar y gestionar tus mensualidades desde tu cuenta.'}
-            </p>
-            {subscription && <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-white/15 pt-5 text-sm">
-              <div><dt className="text-blue-200">Inicio del período</dt><dd className="mt-1 font-semibold">{formatBillingDate(currentInvoice?.periodStart ?? subscription.periodStart)}</dd></div>
-              <div><dt className="text-blue-200">{active ? 'Pagado hasta' : 'Fin del período'}</dt><dd className="mt-1 font-semibold">{formatBillingDate(subscription.paidUntil ?? subscription.periodEnd)}</dd></div>
-            </dl>}
-            {canStart && <a href="#planes-disponibles" className="mt-7 inline-flex rounded-lg bg-white px-5 py-3 text-sm font-bold text-brand-navy">Explorar planes</a>}
-          </div>
+        {selected ? (
+          <PlanCheckout key={selected + ':' + params.cycle} plan={plan} name={user.name} email={user.email} details={details}
+            searchEnabled={addressSearchEnabled}
+            subscription={checkoutSubscription} annualPrice={plan ? catalogueAnnualPrice(plan) : null}
+            testAnnualPrice={environment === 'sandbox' && plan?.annualPrice === null} initialCycle={isBillingCycle(params.cycle) ? params.cycle : checkoutSubscription?.cycle ?? 'MONTHLY'}
+            vatBps={vatBps}
+            firstPeriods={firstPeriods}
+            action={checkoutAction} message={checkoutAction ? undefined : checkoutMessage}
+          />
+        ) : <div className={styles.monthlyOverview}>
+          {showPlan && subscription ? (
+            <section aria-labelledby="current-plan" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  <h2 id="current-plan" className="text-lg font-bold wrap-anywhere text-brand-navy sm:text-xl">{subscription.planName}</h2>
+                  <span className={styles.statusChip + ' ' + (needsRenewal || formerPlan ? styles.inactiveStatus : state === 'Activa' ? styles.positiveStatus : styles.neutralStatus)}>
+                    {needsRenewal ? 'Vencido' : formerPlan ? 'Desactivado' : state === 'Activa' ? 'Activo' : state}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-lg leading-tight font-bold tabular-nums text-brand-navy sm:text-xl">
+                  {formerPlan && <span className="block text-sm font-medium text-text-secondary">Última tarifa</span>}
+                  {upcomingRenewal && <span className="block text-sm font-medium text-text-secondary">Próximo cobro el {formatBillingDate(upcomingRenewal)}</span>}
+                  {formatClp(subscription.amount)} <span className="inline-block text-sm font-medium text-text-secondary">CLP {subscription.billingCycle === 'ANNUAL' ? 'al año' : 'al mes'}</span>
+                </p>
+                {subscription.paidUntil && <p className="mt-1.5 text-sm text-text-secondary">
+                  {needsRenewal || formerPlan ? 'Venció el ' : state === 'Finaliza al vencer' ? 'Finaliza el ' : 'Vigente hasta el '}{formatBillingDate(subscription.paidUntil)}
+                </p>}
+              </div>
+              {(paymentLink || renewalAction || canChooseChange || canChooseNew) && <div className="flex flex-wrap items-start gap-2">
+                {paymentLink}
+                {renewalAction}
+                {canChooseChange && <Link href="/planes" className={styles.monthlyAction}>Cambiar plan</Link>}
+                {canChooseNew && <Link href="/planes" className={styles.monthlyAction}>Ver otros planes</Link>}
+              </div>}
+            </section>
+          ) : (
+            <section aria-labelledby="subscription-heading" className="py-4 text-center sm:py-5">
+              <h2 id="subscription-heading" className="text-lg font-bold text-brand-navy">Aún no tienes una suscripción activa.</h2>
+              {canReactivate ? <div className="mt-5 flex flex-wrap justify-center gap-3">
+                <Link href={restartHref} className={styles.primaryLink}>Reactivar suscripción</Link>
+                {restartHref !== '/planes' && <Link href="/planes" className={styles.secondaryLink}>Ver otros planes</Link>}
+              </div> : <Link href="/planes" className={styles.primaryLink + ' mt-5'}>Ver planes</Link>}
+            </section>
+          )}
 
-          <div className="flex flex-col rounded-2xl border border-border-subtle bg-white p-6 sm:p-8">
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-text-muted">Siguiente paso</p>
-            <h3 className="mt-3 text-xl font-bold text-brand-navy">{pendingInvoices.length ? 'Tu mensualidad está disponible' : active ? 'Estás al día' : subscription ? 'Preparando tu mensualidad' : 'Todo empieza con un plan'}</h3>
-            <p className="mt-3 text-sm leading-relaxed text-text-secondary">
-              {pendingInvoices.length ? 'Abre el checkout de Flow para elegir tarjeta o transferencia, según los medios habilitados en la cuenta del club.' :
-                active ? 'Consulta tus comprobantes y gestiona la renovación de tu plan desde aquí.' :
-                  subscription ? 'Flow genera los períodos de tu suscripción. Actualiza el estado para consultar la primera mensualidad.' :
-                    'El importe y el período aparecerán aquí cuando contrates tu plan.'}
-            </p>
-            {pendingInvoices[0] && <div className="my-5 flex items-end justify-between gap-3">
-              <strong className="text-3xl text-brand-navy">{formatClp(pendingInvoices[0].amount)} <span className="text-xs font-medium">CLP</span></strong>
-              <span className="text-xs text-text-secondary">Vence {formatBillingDate(pendingInvoices[0].dueDate)}</span>
-            </div>}
-            <div className="mt-auto flex flex-wrap gap-3 pt-5">
-              {configured && pendingInvoices[0]?.checkoutUrl && <a href={'/perfil/mensualidades/pagar/' + pendingInvoices[0].id} target="_blank" rel="noopener noreferrer"
-                className="inline-flex items-center rounded-lg bg-brand-blue px-5 py-3 text-sm font-bold text-white hover:bg-brand-blue-vivid">Pagar en Flow ↗</a>}
-              {subscription && <form action={refreshMySubscription}>
-                <input type="hidden" name="subscriptionId" value={subscription.id} />
-                <BillingSubmit secondary disabled={!configured}>Actualizar estado</BillingSubmit>
-              </form>}
-            </div>
-            {subscription?.lastSyncedAt && <p className="mt-4 text-xs text-text-muted">Última consulta {subscription.lastSyncedAt.toLocaleString('es-CL', { timeZone: 'America/Santiago' })}</p>}
-          </div>
-        </div>
-
-        {subscription && !subscription.closedAt && <div className="mt-6 rounded-2xl border border-border-subtle bg-white p-6 sm:p-8">
-          <div className="flex flex-wrap items-start justify-between gap-5">
-            <div>
-              <h3 className="text-lg font-bold text-brand-navy">Renovación y medio de pago</h3>
-              <p className="mt-2 text-sm text-text-secondary">{subscription.autoRenew ?
-                'Renovación automática con ' + subscription.cardBrand + ' terminada en ' + subscription.cardLast4 + '.' :
-                'Pago mensual desde Flow. Puedes autorizar una tarjeta para los próximos cargos.'}</p>
-            </div>
-            {subscription.cancelAtPeriodEnd && <span className="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold">Finaliza al terminar el período</span>}
-          </div>
-          {!subscription.cancelAtPeriodEnd && <div className="mt-5">
-            {subscription.autoRenew ? <form action={disableAutoRenew}>
+          {isCurrent && subscription?.providerReplacementPending && <p className="text-sm text-text-secondary" role="status">
+            Próximo importe por confirmar en Flow · {formatClp(subscription.nextAmount!)} CLP · {formatBillingDate(subscription.nextChangeDate)}
+          </p>}
+          {isCurrent && subscription?.nextFlowPlanId && !subscription.providerReplacementPending && <section>
+            <h2 className="text-base font-bold text-brand-navy">{subscription.nextConfirmedAt ? 'Cambio de plan programado' : 'Propuesta de cambio de plan'}</h2>
+            <p className="mt-2 font-bold text-brand-navy">{subscription.nextPlanName} · {formatClp(subscription.nextAmount!)} CLP {subscription.nextBillingCycle === 'ANNUAL' ? 'al año' : 'al mes'}</p>
+            <p className="mt-2 text-sm text-text-secondary">Fecha prevista {formatBillingDate(subscription.nextChangeDate)} · Ajuste de {formatClp(Number(subscription.nextBalance))} CLP.</p>
+            {!subscription.nextConfirmedAt && subscription.autoRenew && <p className="mt-2 text-sm text-text-secondary">Al confirmar, autorizas que las próximas renovaciones se cobren con tu tarjeta registrada al nuevo importe y frecuencia.</p>}
+            {!subscription.nextConfirmedAt && Number(subscription.nextBalance) === 0 && <form action={confirmMyPlanChange} className="mt-3 space-y-2 text-sm">
               <input type="hidden" name="subscriptionId" value={subscription.id} />
-              <BillingSubmit secondary disabled={!configured}>Desactivar cobro automático</BillingSubmit>
-            </form> : <form action={enableAutoRenew} className="flex flex-col items-start gap-4">
-              <input type="hidden" name="subscriptionId" value={subscription.id} />
-              <input type="hidden" name="amount" value={authorizedAmount} />
-              <label className="flex max-w-3xl gap-3 text-sm leading-relaxed text-text-secondary">
-                <input type="checkbox" name="consent" required disabled={!active || !configured} className="mt-1 h-4 w-4 shrink-0 accent-blue-600" />
-                Autorizo el cobro mensual de {formatClp(authorizedAmount)} CLP a la tarjeta que registraré en Flow, hasta cancelar la renovación.
+              <label className="flex items-start gap-2">
+                <input type="checkbox" name="terms" className="mt-1 accent-brand-blue" required />
+                <span>Acepto los términos de THEIA y el nuevo importe.</span>
               </label>
-              <BillingSubmit disabled={!active || !configured}>Registrar tarjeta en Flow</BillingSubmit>
-              {!active && <p className="text-xs text-text-muted">Disponible después de confirmar el pago de tu primer período.</p>}
+              <a href="/documentos/bases-theia-2026-2027.pdf" target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-blue underline underline-offset-2">Leer bases y condiciones <span className="sr-only">(abre otra pestaña)</span></a>
+              <div><BillingSubmit disabled={!configured}>Confirmar cambio</BillingSubmit></div>
             </form>}
-          </div>}
-          {!subscription.cancelAtPeriodEnd && <details className="mt-6 border-t border-border-subtle pt-4">
-            <summary className="cursor-pointer text-sm font-semibold text-text-secondary">Cancelar suscripción</summary>
-            <p className="my-3 max-w-2xl text-sm text-text-secondary">La cancelación detiene las próximas renovaciones al finalizar el período vigente.</p>
-            <form action={cancelMySubscription}>
-              <input type="hidden" name="subscriptionId" value={subscription.id} />
-              <BillingSubmit secondary disabled={!configured}>Confirmar cancelación al vencimiento</BillingSubmit>
-            </form>
-          </details>}
-        </div>}
+            <div className="mt-4 flex flex-wrap gap-3">
+              {!subscription.nextConfirmedAt && Number(subscription.nextBalance) !== 0 && <Link href="/perfil/solicitudes?motivo=PLAN_CHANGE" className={styles.secondaryLink}>Solicitar revisión del cambio</Link>}
+              <form action={cancelMyPlanChange}>
+                <input type="hidden" name="subscriptionId" value={subscription.id} /><BillingSubmit secondary disabled={!configured}>Cancelar cambio</BillingSubmit>
+              </form>
+            </div>
+          </section>}
 
-        {subscription?.nextFlowPlanId && <div className="mt-6 rounded-2xl border border-blue-200 bg-blue-50 p-6">
-          <p className="text-xs font-bold uppercase tracking-wider text-brand-blue">{subscription.nextConfirmedAt ? 'Cambio enviado a Flow' : 'Propuesta de cambio'}</p>
-          <h3 className="mt-2 text-xl font-bold text-brand-navy">{subscription.nextPlanName} · {formatClp(subscription.nextAmount!)} CLP / mes</h3>
-          <p className="mt-3 text-sm text-text-secondary">Aplicación calculada por Flow para el {formatBillingDate(subscription.nextChangeDate)}. Saldo de ajuste calculado por Flow {formatClp(Number(subscription.nextBalance))} CLP.</p>
-          <p className="mt-2 text-xs text-text-secondary">Revisa el importe y la fecha antes de confirmar. El cálculo corresponde al ciclo vigente de Flow.</p>
-          <div className="mt-5 flex flex-wrap gap-3">
-            {!subscription.nextConfirmedAt && <form action={confirmMyPlanChange}>
-              <input type="hidden" name="subscriptionId" value={subscription.id} /><BillingSubmit disabled={!configured}>Confirmar cambio de plan</BillingSubmit>
-            </form>}
-            <form action={cancelMyPlanChange}>
-              <input type="hidden" name="subscriptionId" value={subscription.id} /><BillingSubmit secondary disabled={!configured}>Cancelar cambio</BillingSubmit>
-            </form>
-          </div>
-        </div>}
+          <section id="historial" aria-labelledby="transactions-title" className="scroll-mt-24">
+            <h2 id="transactions-title" className={styles.sectionTitle + ' font-bold' + (invoices.length ? '' : emptyHistoryAlign)}>Historial de pagos</h2>
+            {invoices.length ? (
+              <div className={styles.transactionRegion + ' mt-3'}>
+                <table role="table" aria-labelledby="transactions-title" className={styles.transactions}>
+                  <thead role="rowgroup" className="sr-only"><tr role="row">
+                    <th scope="col" role="columnheader">Plan</th>
+                    <th scope="col" role="columnheader">Fecha</th>
+                    <th scope="col" role="columnheader">Importe</th>
+                    <th scope="col" role="columnheader">Estado</th>
+                    <th scope="col" role="columnheader">Comprobante</th>
+                  </tr></thead>
+                  <tbody role="rowgroup">
+                    {invoices.map((invoice) => <tr key={invoice.id} role="row">
+                      <td role="cell" className="font-semibold text-brand-navy">{invoice.planName}</td>
+                      <td role="cell" className="tabular-nums text-text-secondary">{transactionDate(invoice)}</td>
+                      <td role="cell" className="font-semibold tabular-nums text-brand-navy">{formatClp(invoice.amount)} <span className="text-xs font-medium text-text-secondary">CLP</span></td>
+                      <td role="cell"><span className={styles.statusChip + ' ' + (invoice.reviewReason ? styles.reviewStatus : styles.positiveStatus)}>
+                        {invoice.reviewReason ? 'En revisión' : 'Pagada'}
+                      </span></td>
+                      <td role="cell">
+                        <a href={'/perfil/mensualidades/comprobantes/' + invoice.id} className={styles.iconAction}
+                          title="Descargar comprobante" aria-label={`Descargar comprobante de ${invoice.planName} del ${transactionDate(invoice)}`}>
+                          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 3v12m-4-4 4 4 4-4M5 15v5h14v-5" />
+                          </svg>
+                        </a>
+                      </td>
+                    </tr>)}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className={'mt-2 text-sm text-text-secondary' + emptyHistoryAlign}>Aún no tienes pagos registrados.</p>}
+            {historyPages > 1 && (
+              <nav aria-label="Paginación del historial" className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm">
+                {historyPage > 1 ? <Link href={historyHref(historyPage - 1)} rel="prev" className="flex min-h-11 items-center justify-self-start font-semibold text-brand-blue hover:underline">← Anterior</Link> : <span />}
+                <span aria-current="page" className="text-xs tabular-nums text-text-secondary">Página {historyPage} de {historyPages}</span>
+                {historyPage < historyPages ? <Link href={historyHref(historyPage + 1)} rel="next" className="flex min-h-11 items-center justify-self-end font-semibold text-brand-blue hover:underline">Siguiente →</Link> : <span />}
+              </nav>
+            )}
+          </section>
 
-        <div className="mt-10">
-          <div className="mb-5 flex items-center justify-between gap-3">
-            <h3 className="text-xl font-bold text-brand-navy">Historial de mensualidades</h3>
-            <span className="text-xs text-text-muted">Importes en CLP</span>
-          </div>
-          {invoices.length ? <div className="overflow-x-auto rounded-2xl border border-border-subtle bg-white">
-            <table className="w-full min-w-[650px] text-left text-sm">
-              <thead className="border-b border-border-subtle bg-slate-50 text-xs uppercase tracking-wider text-text-secondary">
-                <tr><th className="px-5 py-4">Período</th><th className="px-5 py-4">Plan</th><th className="px-5 py-4">Importe</th><th className="px-5 py-4">Estado</th><th className="px-5 py-4 text-right">Acción</th></tr>
-              </thead>
-              <tbody className="divide-y divide-border-subtle">
-                {invoices.map((invoice) => <tr key={invoice.id}>
-                  <td className="whitespace-nowrap px-5 py-5 text-text-secondary">{formatBillingDate(invoice.periodStart)}<span className="mt-1 block text-xs text-text-muted">al {formatBillingDate(invoice.periodEnd)}</span></td>
-                  <td className="px-5 py-5 font-semibold text-brand-navy">{invoice.planName}</td>
-                  <td className="whitespace-nowrap px-5 py-5 font-semibold">{formatClp(invoice.amount)}</td>
-                  <td className="px-5 py-5"><span className={'rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ' + invoiceTone(invoice.status)}>{invoiceLabel(invoice.status, invoice.dueDate)}</span></td>
-                  <td className="whitespace-nowrap px-5 py-5 text-right">
-                    {invoice.status === 'PAID' ? <Link className="font-semibold text-brand-blue hover:underline" href={'/perfil/mensualidades/comprobantes/' + invoice.id}>Comprobante ↗</Link> :
-                      configured && invoice.checkoutUrl && <a className="font-semibold text-brand-blue hover:underline" target="_blank" rel="noopener noreferrer" href={'/perfil/mensualidades/pagar/' + invoice.id}>Pagar ↗</a>}
-                  </td>
-                </tr>)}
-              </tbody>
-            </table>
-          </div> : <div className="rounded-2xl border border-dashed border-border-blue bg-white/60 px-6 py-12 text-center">
-            <p className="font-semibold text-brand-navy">Tus mensualidades aparecerán aquí</p>
-            <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-text-secondary">Al contratar un plan podrás consultar cada período, su estado y el comprobante de tu pago.</p>
-          </div>}
-        </div>
+          {showBilling && <section aria-labelledby="billing-title">
+            <div className="flex items-center gap-1">
+              <h2 id="billing-title" className={styles.sectionTitle + ' font-bold'}>Información de facturación</h2>
+              <BillingDetailsEditor details={details} name={user.name} email={user.email} searchEnabled={addressSearchEnabled} />
+            </div>
+            <dl className="mt-1 grid grid-cols-[minmax(5.5rem,auto)_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm sm:grid-cols-[9rem_minmax(0,1fr)]">
+              <dt className="text-text-secondary">Nombre</dt>
+              <dd className="font-medium wrap-anywhere text-brand-navy">{details?.name || user.name || 'Sin nombre registrado'}</dd>
+              <dt className="text-text-secondary">Correo</dt>
+              <dd className="font-medium wrap-anywhere text-brand-navy">{user.email || 'Sin correo registrado'}</dd>
+              <dt className="text-text-secondary">Dirección</dt>
+              <dd className="font-medium wrap-anywhere text-brand-navy">{billingAddress || 'Sin dirección registrada'}</dd>
+            </dl>
+          </section>}
 
-        {(canStart || canChange) && <div id="planes-disponibles" className="mt-12 scroll-mt-28">
-          <h3 className="text-xl font-bold text-brand-navy">{canStart ? 'Encuentra tu plan' : 'Cambiar de plan'}</h3>
-          <p className="mt-2 text-sm text-text-secondary">{canStart ? 'Precios vigentes del catálogo. El período se confirma al contratar.' : 'Flow prepara una propuesta con la fecha y el ajuste para que puedas revisarla.'}</p>
-          <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {plans.map((plan) => {
-              const selected = params.plan === plan.slug;
-              const same = subscription?.planId === plan.id && subscription.amount === plan.price;
-              return <article key={plan.id} className={'flex flex-col rounded-2xl border bg-white p-6 ' + (selected ? 'border-brand-blue ring-2 ring-brand-blue/15' : 'border-border-subtle')}>
-                <p className="text-xs font-bold uppercase tracking-widest text-brand-blue">{plan.category === 'RUNNING' ? 'Running' : 'Triatlón'} · {plan.modality}</p>
-                <h4 className="mt-3 break-words text-xl font-bold text-brand-navy">{plan.name}</h4>
-                <p className="mt-4 text-2xl font-bold">{formatClp(plan.price)} <span className="text-xs font-normal text-text-secondary">CLP / mes</span></p>
-                <ul className="my-5 space-y-2 text-sm text-text-secondary">{plan.features.map((feature) => <li key={feature.id}>✓ {feature.text}</li>)}</ul>
-                <form action={canStart ? startMySubscription : previewMyPlanChange} className="mt-auto pt-3">
-                  <input type="hidden" name="planId" value={plan.id} /><input type="hidden" name="amount" value={plan.price} />
-                  <input type="hidden" name="subscriptionId" value={subscription?.id ?? ''} />
-                  <BillingSubmit disabled={!configured || (!canStart && (same || Boolean(subscription?.nextFlowPlanId)))}>
-                    {canStart ? 'Contratar este plan' : same ? 'Tu plan actual' : 'Revisar cambio'}
-                  </BillingSubmit>
-                </form>
-              </article>;
-            })}
-          </div>
-          {!plans.length && <p className="mt-5 text-sm text-text-secondary">Los planes se publicarán próximamente.</p>}
+          {subscription && <section id="medios-de-pago" aria-labelledby="payment-methods-title" className="scroll-mt-28">
+            <div className="mb-2 flex items-center gap-1">
+              <h2 id="payment-methods-title" className={styles.sectionTitle + ' font-bold'}>Medios de pago</h2>
+              {hasPaymentCards && (registerCard ?? (
+                <button type="button" disabled aria-label="Agregar medio de pago" title="Disponible con un plan vigente"
+                  className={styles.iconAction + ' opacity-40'} style={{ cursor: 'not-allowed' }}>+</button>
+              ))}
+            </div>
+            {(subscription.cardLast4 || !hasPaymentCards) && <div className="flex min-h-11 items-center justify-between gap-3">
+              <PaymentCard brand={subscription.cardBrand} last4={subscription.cardLast4} principal={principalCard} />
+              {subscription.cardLast4 ? configured && <PaymentCardMenu subscriptionId={subscription.id}
+                autoRenew={subscription.autoRenew} principal={principalCard} /> : registerCard}
+            </div>}
+            {additionalCards.map((card) => <div key={card.id} className="flex min-h-11 items-center justify-between gap-3">
+              <PaymentCard brand={card.cardBrand} last4={card.cardLast4} />
+              {configured && <PaymentCardMenu subscriptionId={card.id} autoRenew={false} />}
+            </div>)}
+            {previousCards.map((card) => <div key={card.id} className="mt-2 flex items-center justify-between gap-3">
+              <div>
+                <PaymentCard brand={card.cardBrand} last4={card.cardLast4} />
+                <p className="mt-1 text-xs text-text-secondary">{card.planName}</p>
+              </div>
+              {configured && <PaymentCardMenu subscriptionId={card.id} autoRenew={card.autoRenew} />}
+            </div>)}
+          </section>}
+
+          {canManage && subscription && <section aria-labelledby="plan-management-title" className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4">
+            <div className="min-w-0">
+              <h2 id="plan-management-title" className={styles.sectionTitle + ' font-bold'}>Gestión del plan</h2>
+              <p className="mt-1.5 text-sm text-text-secondary">Desde aquí puedes cancelar tu plan, solicitar una pausa o gestionar la renovación automática.</p>
+            </div>
+            <PlanManagementMenu key={`${subscription.id}:${subscription.autoRenew}:${error}`} subscriptionId={subscription.id}
+              accessUntil={subscription.paidUntil ? formatBillingDate(subscription.paidUntil) : null} autoRenew={subscription.autoRenew}
+              hasCard={Boolean(subscription.cardLast4)} registration={registration} />
+          </section>}
         </div>}
       </div>
     </section>

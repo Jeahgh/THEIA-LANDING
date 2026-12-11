@@ -4,6 +4,7 @@ import type { Prisma } from '@/generated/prisma';
 import { requireAdmin } from '@/lib/authz';
 import { prisma } from '@/lib/prisma';
 import EmptyState from '@/components/ui/EmptyState';
+import ToastMessage from '@/components/ui/ToastMessage';
 import AdminActionStatus from '@/components/admin/AdminActionStatus';
 import UserControls from '@/components/admin/UserControls';
 import UserFilters from '@/components/admin/UserFilters';
@@ -33,7 +34,9 @@ const errorMessages: Record<string, string> = {
   'self-delete': 'No puedes borrar tu propia cuenta desde este panel.',
   'last-admin': 'Debe quedar al menos un administrador habilitado.',
   conflict: 'La cuenta cambió mientras la editabas. Revisa los datos e inténtalo de nuevo.',
-  'billing-history': 'Esta cuenta tiene historial de mensualidades. Gestiona su suscripción en Pagos y mensualidades antes de desactivarla.',
+  'billing-history': 'Esta cuenta tiene suscripciones registradas. Gestiona su baja en Pagos y mensualidades y desactiva la cuenta para conservar el historial.',
+  'billing-checkout': 'Esta cuenta tiene un intento de pago vigente o una orden registrada en Flow. Revisa el pago antes de eliminarla.',
+  'billing-related': 'Esta cuenta está vinculada a registros que deben conservarse. Puedes desactivarla desde su ficha.',
 };
 
 function readRoleFilter(value: string | undefined) {
@@ -47,7 +50,7 @@ function readStatusFilter(value: string | undefined) {
 export default async function AdminUsersPage({
   searchParams,
 }: {
-  searchParams?: Promise<{ q?: string; role?: string; status?: string; guardado?: string; eliminado?: string; error?: string }>;
+  searchParams?: Promise<{ q?: string; role?: string; status?: string; guardado?: string; eliminado?: string; error?: string; attempt?: string }>;
 }) {
   const actor = await requireAdmin('/admin/usuarios');
   const params = await searchParams;
@@ -101,9 +104,7 @@ export default async function AdminUsersPage({
       <CreateUserPanel action={createUser} />
       <AdminActionStatus saved={params?.guardado} deleted={params?.eliminado} />
       {params?.error && errorMessages[params.error] && (
-        <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          {errorMessages[params.error]}
-        </p>
+        <ToastMessage key={params.error + ':' + params.attempt} message={errorMessages[params.error]} tone="error" />
       )}
 
       <div className="space-y-3">

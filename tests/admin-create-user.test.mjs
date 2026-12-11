@@ -15,6 +15,7 @@ function load({ denied = false, limited = false, duplicate = false, race = false
     'next/navigation': { redirect: () => {} },
     '@/generated/prisma': { Role: { MEMBER: 'MEMBER', COACH: 'COACH', ADMIN: 'ADMIN' }, Prisma: { PrismaClientKnownRequestError: DatabaseError } },
     '@/lib/authz': { requireAdmin: async () => { calls.push(['authorize']); if (denied) throw new Error('Unauthorized'); return { id: 'actor' }; } },
+    '@/lib/email-verification': {},
     '@/lib/rate-limit': { consumeRateLimit: () => ({ allowed: !limited }) },
     '@/lib/prisma': { prisma: { user: {
       findUnique: async () => { calls.push(['find']); return duplicate ? { id: 'existing' } : null; },

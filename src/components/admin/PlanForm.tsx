@@ -51,10 +51,17 @@ export default function PlanForm({ action, plan, submitLabel }: PlanFormProps) {
             <input name="modality" defaultValue={plan?.modality} className={fieldClasses} placeholder="Online, presencial, mensual..." required />
           </div>
           <div>
-            <label htmlFor="plan-price" className="mb-1 block text-sm font-semibold text-text-primary">Precio CLP</label>
+            <label htmlFor="plan-price" className="mb-1 block text-sm font-semibold text-text-primary">Precio mensual CLP</label>
             <div className="flex rounded-lg border border-border-subtle bg-white focus-within:border-brand-blue focus-within:ring-2 focus-within:ring-brand-blue/10">
               <span className="flex items-center border-r border-border-subtle px-4 text-sm font-bold text-text-secondary">CLP</span>
               <PlanPriceInput defaultValue={plan?.price} />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="plan-annualPrice" className="mb-1 block text-sm font-semibold text-text-primary">Precio anual CLP</label>
+            <div className="flex rounded-lg border border-border-subtle bg-white focus-within:border-brand-blue">
+              <span className="flex items-center border-r border-border-subtle px-4 text-sm font-bold text-text-secondary">CLP</span>
+              <PlanPriceInput name="annualPrice" required={false} defaultValue={plan?.annualPrice ?? undefined} />
             </div>
           </div>
         </div>

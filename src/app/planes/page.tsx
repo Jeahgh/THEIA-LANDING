@@ -2,11 +2,16 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import { auth } from '@/auth';
+import { previewMyPlanChange } from '@/app/perfil/mensualidades/actions';
 import { getTrainingPlans } from '@/lib/training-plans';
 import type { TrainingPlan } from '@/types';
+import BillingSubmit from '@/components/profile/BillingSubmit';
 import Button from '@/components/ui/Button';
 import EmptyState from '@/components/ui/EmptyState';
 import { createPageMetadata } from '@/lib/seo';
+import { canReplaceExpiredSubscription, formatClp, subscriptionLabel, type BillingCycle } from '@/lib/billing-format';
+import { getFlowEnvironment, isFlowConfigured } from '@/lib/flow';
+import { prisma } from '@/lib/prisma';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,11 +46,27 @@ const isRecommendedPlan = (plan: TrainingPlan) =>
   plan.id.toLowerCase().includes('plus') ||
   plan.modality.toLowerCase().includes('mixto');
 
-function PlanCard({ plan, canViewPrice }: { plan: TrainingPlan; canViewPrice: boolean }) {
+type CurrentPlan = {
+  id: string; slug: string | null; amount: number; billingCycle: BillingCycle;
+  active: boolean; overdue: boolean; canChange: boolean; canChooseNew: boolean;
+};
+
+const catalogueAction = 'inline-flex w-full items-center justify-center self-end rounded-lg px-5 py-3 text-sm font-semibold uppercase text-white transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue';
+const primaryAction = catalogueAction + ' bg-brand-navy hover:bg-brand-blue-vivid disabled:opacity-60 disabled:hover:bg-brand-navy';
+
+function PlanCard({ plan, canViewPrice, cycle, current }: { plan: TrainingPlan; canViewPrice: boolean; cycle: BillingCycle; current: CurrentPlan | null }) {
   const visibleFeatures = plan.features.slice(0, 4);
   const recommended = isRecommendedPlan(plan);
-  const planHref = canViewPrice ? '/perfil/mensualidades?plan=' + encodeURIComponent(plan.id) : '/login?callbackUrl=%2Fplanes';
-  const priceLabel = getPriceLabel(plan.price);
+  const annual = cycle === 'ANNUAL' ? plan.annualClp : null;
+  const monthlyFallback = cycle === 'ANNUAL' && !annual;
+  const offerCycle = monthlyFallback ? 'MONTHLY' : cycle;
+  const offerAmount = annual ?? plan.monthlyClp;
+  const isCurrent = current?.slug === plan.id && current.billingCycle === offerCycle;
+  const priceLabel = getPriceLabel(isCurrent && offerCycle === 'MONTHLY' ? formatClp(current.amount) : plan.price);
+  const planHref = canViewPrice ? '/perfil/mensualidades?' + new URLSearchParams({ plan: plan.id, cycle: offerCycle }) : '/login?callbackUrl=%2Fplanes';
+  const annualAmount = annual && isCurrent ? current.amount : annual;
+  const annualAtMonthlyPrice = 12 * (plan.monthlyClp ?? 0);
+  const saving = annualAmount && annualAtMonthlyPrice ? Math.floor(100 * (annualAtMonthlyPrice - annualAmount) / annualAtMonthlyPrice) : 0;
 
   return (
     <article
@@ -67,13 +88,16 @@ function PlanCard({ plan, canViewPrice }: { plan: TrainingPlan; canViewPrice: bo
 
       {canViewPrice && (
         <div>
+          {cycle === 'ANNUAL' && !annual ? <p className="font-semibold text-text-secondary">Disponible solo por mes</p> : <>
           <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-brand-navy">
             {priceLabel.startsWith('CLP') && <span className="text-sm font-semibold tracking-normal text-text-secondary">CLP</span>}
             <span className="text-[2.5rem] font-semibold leading-none tracking-tight sm:text-[2.75rem]">
-              {priceLabel.replace(/^CLP\s*/, '')}
+              {annualAmount ? formatClp(Math.round(annualAmount / 12)).replace(/^\$/, '') : priceLabel.replace(/^CLP\s*/, '')}
             </span>
             <span className="text-sm font-medium tracking-normal text-text-secondary">/mes</span>
           </p>
+          {annualAmount && <p className="mt-1 text-sm text-text-secondary">{formatClp(annualAmount)} al año{!isCurrent && (plan.isTestAnnualPrice ? ' · Tarifa de prueba' : saving > 0 ? ` · Ahorra ${saving}%` : '')}</p>}
+          </>}
         </div>
       )}
 
@@ -88,19 +112,48 @@ function PlanCard({ plan, canViewPrice }: { plan: TrainingPlan; canViewPrice: bo
         ))}
       </ul>
 
-      <Link
-        href={planHref}
-        className="inline-flex w-full items-center justify-center self-end rounded-lg bg-brand-navy px-5 py-3 text-sm font-semibold uppercase text-white transition-colors duration-200 hover:bg-brand-blue-vivid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-blue"
-      >
-        {canViewPrice ? 'Contratar' : 'Cotizar plan'}
-      </Link>
+      {current ? (
+        current.canChange && !isCurrent && offerAmount !== undefined && offerAmount >= 350 ? (
+          <form action={previewMyPlanChange} className="self-end">
+            <input type="hidden" name="subscriptionId" value={current.id} />
+            <input type="hidden" name="planId" value={plan.id} />
+            <input type="hidden" name="billingCycle" value={offerCycle} />
+            <input type="hidden" name="amount" value={offerAmount} />
+            <BillingSubmit className={primaryAction} pendingLabel="Preparando…">{monthlyFallback ? 'Actualizar mensual' : 'Actualizar'}</BillingSubmit>
+          </form>
+        ) : current.canChooseNew && !isCurrent && offerAmount !== undefined && offerAmount >= 350 ? (
+          <Link href={planHref} className={primaryAction}>Pagar plan</Link>
+        ) : <Link href="/perfil/mensualidades" className={isCurrent && current.active ? catalogueAction + ' bg-emerald-700 hover:bg-emerald-800' : primaryAction}>
+          {isCurrent && current.active ? 'Activo' : isCurrent && current.overdue ? 'Pagar plan' : 'Mis mensualidades'}
+        </Link>
+      ) : <Link href={planHref} className={primaryAction}>
+        {canViewPrice ? monthlyFallback ? 'Contratar mensual' : 'Contratar' : 'Cotizar plan'}
+      </Link>}
     </article>
   );
 }
 
-export default async function PlanesPage() {
-  const [session, trainingPlans] = await Promise.all([auth(), getTrainingPlans()]);
+export default async function PlanesPage({ searchParams }: { searchParams: Promise<{ cycle?: string }> }) {
+  const [session, trainingPlans, params] = await Promise.all([auth(), getTrainingPlans(), searchParams]);
   const canViewPrice = Boolean(session?.user?.id && session.user.isActive);
+  const subscription = canViewPrice && session?.user?.id ? await prisma.billingSubscription.findFirst({
+    where: { userId: session.user.id, environment: getFlowEnvironment(), closedAt: null },
+    select: { id: true, amount: true, paidUntil: true, closedAt: true, cancelAtPeriodEnd: true, startedOn: true,
+      autoRenew: true, registerToken: true, nextFlowPlanId: true, nextCommercialTerms: true, providerReplacementPending: true, providerEndedAt: true,
+      billingCycle: true, plan: { select: { slug: true } } },
+  }) : null;
+  const state = subscriptionLabel(subscription);
+  const configured = isFlowConfigured();
+  const current: CurrentPlan | null = subscription && (state === 'Activa' || state === 'Finaliza al vencer' || state === 'Pendiente de renovación' || subscription.startedOn) ? {
+    id: subscription.id, slug: subscription.plan?.slug ?? null, amount: subscription.amount, billingCycle: subscription.billingCycle,
+    active: state === 'Activa' || state === 'Finaliza al vencer',
+    overdue: state === 'Pendiente de renovación',
+    canChange: configured && state === 'Activa' && subscription.amount > 0 && !subscription.nextFlowPlanId &&
+      !subscription.providerReplacementPending && !subscription.providerEndedAt,
+    canChooseNew: configured && canReplaceExpiredSubscription(subscription),
+  } : null;
+  const showCycles = canViewPrice && trainingPlans.some((plan) => plan.annualClp);
+  const cycle = showCycles && params.cycle === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
 
   return (
     <>
@@ -117,6 +170,10 @@ export default async function PlanesPage() {
         </div>
       </section>
 
+      {showCycles && <nav className="flex justify-center gap-1 bg-bg-warm px-5 pt-7" aria-label="Período de facturación">
+        <Link href="/planes?cycle=MONTHLY" aria-current={cycle === 'MONTHLY' ? 'page' : undefined} className="rounded-lg px-4 py-2 text-sm font-bold text-brand-navy hover:bg-brand-blue-pale aria-[current=page]:bg-brand-navy aria-[current=page]:text-white">Mensual</Link>
+        <Link href="/planes?cycle=ANNUAL" aria-current={cycle === 'ANNUAL' ? 'page' : undefined} className="rounded-lg px-4 py-2 text-sm font-bold text-brand-navy hover:bg-brand-blue-pale aria-[current=page]:bg-brand-navy aria-[current=page]:text-white">Anual</Link>
+      </nav>}
       {planCategories.map((category, index) => {
         const plans = trainingPlans.filter((plan) => plan.category === category.id);
         return (
@@ -133,7 +190,7 @@ export default async function PlanesPage() {
               {plans.length > 0 ? (
                 <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
                   {plans.map((plan) => (
-                    <PlanCard key={plan.id} plan={plan} canViewPrice={canViewPrice} />
+                  <PlanCard key={plan.id} plan={plan} canViewPrice={canViewPrice} cycle={cycle} current={current} />
                   ))}
                 </div>
               ) : (

@@ -22,21 +22,22 @@ async function findAdminPages(directory) {
 
 test('every admin page reauthorizes before reading data or redirecting', async () => {
   const pages = await findAdminPages(adminRoot);
-  assert.equal(pages.length, 14, 'Update this test when an admin page is added or removed.');
+  assert.equal(pages.length, 16, 'Update this test when an admin page is added or removed.');
 
   for (const page of pages) {
     const source = await readFile(page, 'utf8');
     const relativePath = path.relative(repositoryRoot, page);
-    const guardIndex = source.indexOf('await requireAdmin(');
+    const guard = page.startsWith(path.join(adminRoot, 'pagos') + path.sep) ? 'requireBillingManager' : 'requireAdmin';
+    const guardIndex = source.indexOf(`await ${guard}(`);
     const prismaIndex = source.indexOf('prisma.');
     const redirectIndex = source.indexOf('\n  redirect(');
 
     assert.match(
       source,
-      /import\s+\{\s*requireAdmin\s*\}\s+from\s+['"]@\/lib\/authz['"]/,
-      `${relativePath} must import requireAdmin`,
+      new RegExp(`import\\s+\\{\\s*${guard}\\s*\\}\\s+from\\s+['"]@\\/lib\\/authz['"]`),
+      `${relativePath} must import ${guard}`,
     );
-    assert.notEqual(guardIndex, -1, `${relativePath} must call requireAdmin`);
+    assert.notEqual(guardIndex, -1, `${relativePath} must call ${guard}`);
 
     if (prismaIndex !== -1) {
       assert.ok(guardIndex < prismaIndex, `${relativePath} must authorize before Prisma access`);
