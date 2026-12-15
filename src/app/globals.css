@@ -7,6 +7,11 @@
 
 @import "tailwindcss";
 
+@theme inline {
+  --font-display: var(--font-montserrat), system-ui, sans-serif;
+  --font-sans: var(--font-nunito), system-ui, sans-serif;
+}
+
 @theme {
   /* Identidad principal */
   --color-brand-blue: #0A84FF;
@@ -59,11 +64,6 @@
 @keyframes slide-up {
   from { opacity: 0; transform: translateY(30px); }
   to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes testimonial-marquee {
-  from { transform: translateX(-50%); }
-  to { transform: translateX(0); }
 }
 
 @layer base {
@@ -162,17 +162,25 @@
     @apply border border-white/70 bg-white/90 shadow-xl shadow-brand-blue/10 ring-1 ring-brand-blue/5;
   }
   .testimonial-marquee {
+    container-type: inline-size;
     mask-image: linear-gradient(to right, transparent, black 8%, black 92%, transparent);
+    touch-action: pan-y pinch-zoom;
   }
-  .testimonial-marquee-track {
-    animation: testimonial-marquee 32s linear infinite;
+  .testimonial-marquee-group {
+    --card-width: min(20rem, 85cqw);
+    --min-gap: 4rem;
+    /* Space out short lists so the same athlete never appears at both edges. */
+    --gap: max(var(--min-gap), calc((100cqw + var(--card-width)) / var(--testimonial-count) - var(--card-width)));
+    display: flex;
+    flex: none;
+    gap: var(--gap);
+    padding-inline-end: var(--gap);
   }
-  .testimonial-marquee:hover .testimonial-marquee-track {
-    animation-play-state: paused;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .testimonial-marquee-track {
-      animation: none;
+  .testimonial-marquee-group > article { width: var(--card-width); }
+  @media (min-width: 40rem) {
+    .testimonial-marquee-group {
+      --card-width: 25rem;
+      --min-gap: 6rem;
     }
   }
 }

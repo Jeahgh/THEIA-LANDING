@@ -14,7 +14,7 @@ export default function NewsGrid({ articles }: { articles: NewsArticle[] }) {
             <NewsImageCarousel images={images.length ? images : ['/images/equipo-running.jpg']} title={article.title} variant="card" href={`/noticias/${article.id}`} />
             <Link href={`/noticias/${article.id}`} className="block p-5 outline-none sm:p-6">
               <NewsMeta article={article} />
-              <h2 className="mt-3 break-words text-xl font-bold leading-snug text-brand-navy">{article.title}</h2>
+              <h2 className="mt-3 break-words font-sans text-xl font-extrabold leading-snug tracking-normal text-brand-navy">{article.title}</h2>
             </Link>
           </article>
         );

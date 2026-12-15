@@ -5,7 +5,7 @@ export default function NewsResultsTable({ title, results }: { title: string; re
 
   return (
     <section aria-labelledby="resultados-heading" className="mt-10">
-      <h2 id="resultados-heading" className="text-2xl font-bold text-brand-navy">Resultados de atletas</h2>
+      <h2 id="resultados-heading" className="text-2xl font-bold text-brand-navy">Resultados</h2>
       <div className="mt-5 overflow-x-auto">
         <table className="w-full min-w-[520px] border-collapse text-left">
           <caption className="sr-only">Resultados asociados a {title}</caption>
