@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { BillingPaymentMethod, Prisma } from '@/generated/prisma';
 import { lockBillingAccount } from '@/lib/billing-account-lock';
-import { assertFlowCallbacksReachable, BillingError, findFlowItem, flowRequest, getFlowConfiguration, getFlowEnvironment, safeFlowCheckout, type FlowCustomer } from '@/lib/flow';
+import { assertFlowCallbacksReachable, BillingError, findFlowItem, flowRequest, getFlowCallbackOrigin, getFlowConfiguration, getFlowEnvironment, safeFlowCheckout, type FlowCustomer } from '@/lib/flow';
 import { prisma } from '@/lib/prisma';
 
 export function isAdditionalCardId(id: string) {
@@ -36,7 +36,8 @@ export async function beginAdditionalCardRegistration(user: { id: string; name: 
   const environment = configuration.environment;
   const scope = { userId: user.id, environment };
   const email = user.email;
-  await assertFlowCallbacksReachable(configuration.publicUrl, 'card');
+  const callbackOrigin = await getFlowCallbackOrigin(configuration);
+  await assertFlowCallbacksReachable(callbackOrigin, 'card');
 
   const method = await prisma.$transaction(async (tx) => {
     await lockBillingAccount(tx, user.id, environment);
@@ -57,7 +58,7 @@ export async function beginAdditionalCardRegistration(user: { id: string; name: 
       customerId = customer.customerId;
     }
     const result = await flowRequest<{ url: string; token: string }>('customer/register', {
-      customerId, url_return: configuration.publicUrl + '/api/payments/flow/' + current.id + '/card',
+      customerId, url_return: callbackOrigin + '/api/payments/flow/' + current.id + '/card',
     }, 'POST');
     if (!/^[\w-]{10,250}$/.test(result.token)) throw new BillingError('Flow no pudo iniciar el registro.');
     const url = new URL(safeFlowCheckout(result.url));

@@ -41,7 +41,7 @@ export async function createUser(formData: FormData): Promise<CreateUserResult> 
 
   revalidatePath('/admin/usuarios');
   try {
-    if (await sendUserPasswordReset({ email, name: user.name })) {
+    if (await sendUserPasswordReset({ email, name: user.name }, 'account-created')) {
       return { created: true, message: 'Usuario creado. Enviamos un correo para que establezca su contraseña.', tone: 'success' };
     }
   } catch {

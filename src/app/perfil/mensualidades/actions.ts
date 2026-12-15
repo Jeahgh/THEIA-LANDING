@@ -16,6 +16,7 @@ import {
 } from '@/lib/billing';
 
 const page = '/perfil/mensualidades';
+const paymentUnavailable = 'El pago en línea no está disponible en este momento.';
 function withMessage(destination: string, key: 'error' | 'notice', message: string) {
   return destination + (destination.includes('?') ? '&' : '?') + key + '=' + encodeURIComponent(message);
 }
@@ -35,7 +36,7 @@ async function authorize(destination: string) {
 
 function failure(error: unknown, destination: string) {
   if (!(error instanceof BillingError)) console.error('[billing] No se pudo completar la operación.');
-  const message = error instanceof FlowCallbackUnavailableError ? error.message :
+  const message = error instanceof FlowCallbackUnavailableError ? paymentUnavailable :
     'No pudimos completar la operación. Inténtalo nuevamente en unos minutos.';
   redirect(withMessage(destination, 'error', message));
 }
@@ -115,7 +116,7 @@ export async function startMySubscription(form: FormData) {
       paymentDestination = await beginBillingCheckout(user, planId, Number(form.get('amount')), cycle);
     }
   } catch (error) {
-    if (error instanceof FlowCallbackUnavailableError) redirect(withMessage(destination, 'error', error.message));
+    if (error instanceof FlowCallbackUnavailableError) redirect(withMessage(destination, 'error', paymentUnavailable));
     const diagnostic = error instanceof FlowApiError ? { status: error.status, code: error.providerCode }
       : { reason: error instanceof BillingError ? error.message : error instanceof Error ? error.name : 'unknown' };
     console.warn('[billing] No se pudo iniciar el pago.', diagnostic);

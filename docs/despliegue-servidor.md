@@ -135,6 +135,27 @@ Reconstruir `migrator` y actualizar su etiqueta antes de usar este procedimiento
 - Un upload nuevo persiste después de recrear el contenedor.
 - APIs privadas y páginas de sesión no quedan cacheadas en Cloudflare.
 
+## Retornos y conciliación de Flow
+
+Con `FLOW_ENVIRONMENT=production`, publica los retornos bajo el dominio HTTPS de `AUTH_URL` a través del Nginx del VPS. Configura `FLOW_PUBLIC_URL` si usas un dominio separado para los retornos. Estos endpoints reciben avisos de Flow sin sesión de navegador y consultan el estado del pago usando las credenciales del comercio.
+
+Desde fuera del VPS, verifica el enrutamiento de los cuatro retornos. Sustituye el origen por el que efectivamente usa Flow. Cada consulta debe responder `204` y traer `X-Theia-Flow-Callback: 1`.
+
+```bash
+ORIGEN=https://theia.example
+for ruta in flowcallbackprobe/confirm flowcallbackprobe/card checkout/flowcallbackprobe/confirm checkout/flowcallbackprobe/return; do
+  curl --silent --show-error --head --max-time 10 "$ORIGEN/api/payments/flow/$ruta"
+done
+```
+
+Configura `FLOW_SYNC_SECRET` en el entorno del contenedor web y programa la conciliación cada cinco minutos en el VPS. Este ejemplo usa el archivo Compose del servidor y toma el secreto desde el contenedor. Sustituye la ruta y el nombre del servicio si tu despliegue usa otros.
+
+```cron
+*/5 * * * * flock -n /tmp/theia-flow-reconcile.lock /usr/bin/docker compose -f /ruta/al/compose.production.yml exec -T web node -e 'fetch("http://127.0.0.1:"+(process.env.PORT||"3000")+"/api/payments/flow/reconcile",{method:"POST",headers:{Authorization:"Bearer "+process.env.FLOW_SYNC_SECRET},signal:AbortSignal.timeout(240000)}).then(async r=>{console.log(r.status,await r.text());if(!r.ok)process.exitCode=1}).catch(e=>{console.error(e.message);process.exitCode=1})'
+```
+
+Supervisa la salida del cron y alerta si se repiten los fallos o faltan ejecuciones. El endpoint informa `checked` y `updated`, y responde `503` cuando una parte del lote requiere reintento. Verifica un pago de extremo a extremo antes de habilitar el comercio.
+
 ## Reverse proxy y caché
 
 Nginx puede comprimir contenido textual y aplicar caché larga a assets

@@ -96,7 +96,7 @@ function PlanCard({ plan, canViewPrice, cycle, current }: { plan: TrainingPlan; 
             </span>
             <span className="text-sm font-medium tracking-normal text-text-secondary">/mes</span>
           </p>
-          {annualAmount && <p className="mt-1 text-sm text-text-secondary">{formatClp(annualAmount)} al año{!isCurrent && (plan.isTestAnnualPrice ? ' · Tarifa de prueba' : saving > 0 ? ` · Ahorra ${saving}%` : '')}</p>}
+          {annualAmount && <p className="mt-1 text-sm text-text-secondary">{formatClp(annualAmount)} al año{!isCurrent && saving > 0 ? ` · Ahorra ${saving}%` : ''}</p>}
           </>}
         </div>
       )}

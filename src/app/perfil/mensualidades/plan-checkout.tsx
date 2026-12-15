@@ -15,15 +15,14 @@ const cycles = [
 
 type CheckoutAction = (form: FormData) => Promise<void>;
 
-export default function PlanCheckout({ plan, name, email, details, searchEnabled, subscription, annualPrice, testAnnualPrice, initialCycle, action, message, vatBps, firstPeriods }: {
-  plan: { id: string; name: string; price: number; modality: string } | null;
+export default function PlanCheckout({ plan, name, email, details, searchEnabled, subscription, annualPrice, initialCycle, action, message, vatBps, firstPeriods }: {
+  plan: { id: string; name: string; price: number } | null;
   name: string | null;
   email: string | null;
   details: BillingDetails | null;
   searchEnabled: boolean;
   subscription: { planId: string | null; amount: number; cycle: BillingCycle; canResume: boolean; canReplace: boolean; providerEnded: boolean } | null;
   annualPrice: number | null;
-  testAnnualPrice: boolean;
   vatBps: number | null;
   firstPeriods: { monthlyEnd: string; annualEnd: string } | null;
   initialCycle: BillingCycle;
@@ -52,7 +51,6 @@ export default function PlanCheckout({ plan, name, email, details, searchEnabled
 
           <div>
             <h2 className="text-lg font-bold text-brand-navy">{plan.name}</h2>
-            <p className="mt-1 text-sm text-text-secondary">{plan.modality}</p>
             <fieldset className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <legend className="mb-2.5 text-sm font-bold text-brand-navy">Período de facturación</legend>
               {cycles.map((option) => {
@@ -66,7 +64,7 @@ export default function PlanCheckout({ plan, name, email, details, searchEnabled
                     <span className="grid gap-1">
                       <span className="font-bold text-brand-navy">{option.label}</span>
                       <span className="whitespace-nowrap font-semibold text-brand-navy">{formatClp(price)} CLP</span>
-                      <span className="text-xs text-text-secondary">{option.id === 'ANNUAL' && testAnnualPrice ? 'Tarifa de prueba · 12 meses' : option.description}</span>
+                      <span className="text-xs text-text-secondary">{option.description}</span>
                     </span>
                   </label>
                 );

@@ -7,7 +7,7 @@ import PlanPriceInput from '@/components/admin/PlanPriceInput';
 import BillingSubmit from '@/components/profile/BillingSubmit';
 import styles from '@/components/profile/BillingWorkspace.module.css';
 import { formatClp, isBillingCycle, type BillingCycle } from '@/lib/billing-format';
-import { cancelBillingAthlete, reactivateBillingAthlete, registerBillingAthlete, saveBillingTerms, sendOverduePaymentReminder } from './subscription-actions';
+import { cancelBillingAthlete, emailBillingObligation, reactivateBillingAthlete, registerBillingAthlete, saveBillingTerms, sendOverduePaymentReminder } from './subscription-actions';
 import { field } from './payment-ui';
 import modalStyles from './AthleteBillingModal.module.css';
 import { RegistrationUserSearch, type RegistrationCandidate } from './registration-user-search';
@@ -146,7 +146,20 @@ export function ReactivateSubscription({ athleteId, previousId, startsOn, plans,
 }
 
 type SubscriptionSummary = { planName: string; amount: number; cycle: BillingCycle; conditionLabel: string };
-type SubscriptionEdit = { plans: SubscriptionPlan[]; today: string; target: SubscriptionTarget; current: Terms };
+type SubscriptionEdit = { plans: SubscriptionPlan[]; today: string; target: SubscriptionTarget; current: Terms; firstChargePending: boolean };
+type PaymentLinkTarget = { target: SubscriptionTarget; invoiceId: string };
+
+function SendPaymentLink({ target, invoiceId }: PaymentLinkTarget) {
+  const [result, submit, pending] = useActionState(emailBillingObligation, null);
+
+  return <form action={submit} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    <input type="hidden" name="subscriptionId" value={target.id} />
+    <input type="hidden" name="athleteId" value={target.athleteId} />
+    <input type="hidden" name="invoiceId" value={invoiceId} />
+    <BillingSubmit className={styles.monthlyAction} pendingLabel="Enviando.">Enviar enlace de pago</BillingSubmit>
+    <Result result={pending ? null : result} />
+  </form>;
+}
 
 function OverduePaymentReminder({ target }: { target: SubscriptionTarget }) {
   const [result, submit, pending] = useActionState(sendOverduePaymentReminder, null);
@@ -166,12 +179,13 @@ function OverduePaymentReminder({ target }: { target: SubscriptionTarget }) {
   </form>;
 }
 
-export function SubscriptionCard({ summary, details, scheduled, editor, reminder }: {
+export function SubscriptionCard({ summary, details, scheduled, editor, reminder, paymentLink }: {
   summary: SubscriptionSummary | null;
   details: ReactNode;
   scheduled: ReactNode;
   editor?: SubscriptionEdit;
   reminder?: SubscriptionTarget;
+  paymentLink?: PaymentLinkTarget;
 }) {
   const [editing, setEditing] = useState(false);
   const contentId = useId();
@@ -192,6 +206,7 @@ export function SubscriptionCard({ summary, details, scheduled, editor, reminder
         : summary ? <SubscriptionOverview summary={summary} details={details} />
           : <p className={modalStyles.muted}>Este atleta no tiene una suscripción registrada.</p>}
       {scheduled}
+      {paymentLink && <SendPaymentLink key={paymentLink.invoiceId} {...paymentLink} />}
     </div>
   </section>;
 }
@@ -214,7 +229,7 @@ function SubscriptionOverview({ summary, details, amountInput }: {
 function EditSubscription({ summary, details, editor, onCancel }: {
   summary: SubscriptionSummary; details: ReactNode; editor: SubscriptionEdit; onCancel: () => void;
 }) {
-  const { plans, today, target, current } = editor;
+  const { plans, today, target, current, firstChargePending } = editor;
   const amountId = useId();
   const [result, submit, pending] = useActionState(saveBillingTerms, null);
   const [planId, setPlanId] = useState(plans.some((plan) => plan.id === current.planId) ? current.planId ?? '' : '');
@@ -254,6 +269,8 @@ function EditSubscription({ summary, details, editor, onCancel }: {
         <input type="date" name="startsOn" className={field} min={today} defaultValue={today} required />
       </label>}
     </div>
+    {firstChargePending && planId && validAmount && Number(amount) > 0 && (Number(amount) !== current.amount || planId !== current.planId) &&
+      <p className="text-sm text-text-secondary">Al guardar, se anulará el primer cobro anterior y se enviará un enlace con el importe actualizado.</p>}
     <Result result={result} />
     <div className="flex flex-wrap items-center justify-end gap-3">
       <button type="button" disabled={pending} onClick={onCancel} className="text-sm font-semibold text-text-secondary hover:underline">Cancelar</button>

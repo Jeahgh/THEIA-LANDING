@@ -1,3 +1,5 @@
+name: theia
+
 services:
   db:
     image: postgres:16.14-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
@@ -17,6 +19,7 @@ services:
 
   web:
     image: theia-web:dev
+    pull_policy: build
     build:
       context: .
       target: development
@@ -30,6 +33,7 @@ services:
       DIRECT_URL: postgresql://postgres:postgres@db:5432/theia?schema=public
       AUTH_URL: http://localhost:3000
       NEXT_PUBLIC_APP_URL: http://localhost:3000
+      FLOW_SANDBOX_TUNNEL_DISCOVERY: "1"
     depends_on:
       db:
         condition: service_healthy
@@ -74,6 +78,7 @@ services:
     entrypoint: [node, /flow-callback-proxy.cjs]
     user: node
     read_only: true
+    restart: unless-stopped
     volumes:
       - ./scripts/flow-callback-proxy.cjs:/flow-callback-proxy.cjs:ro
     depends_on: [web]
@@ -81,7 +86,8 @@ services:
   flow-tunnel:
     profiles: [flow-tunnel]
     image: cloudflare/cloudflared@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254
-    command: [tunnel, --no-autoupdate, --protocol, http2, --url, 'http://flow-callback-proxy:4310']
+    command: [tunnel, --no-autoupdate, --protocol, http2, --metrics, '0.0.0.0:20241', --url, 'http://flow-callback-proxy:4310']
+    restart: unless-stopped
     depends_on: [flow-callback-proxy]
 
 volumes:

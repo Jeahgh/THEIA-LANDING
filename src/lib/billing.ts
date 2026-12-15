@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
-import type { BillingAdjustmentKind, BillingSubscription, Prisma } from '@/generated/prisma';
+import type { BillingAdjustmentKind, BillingCommercialTerms, BillingSubscription, Prisma } from '@/generated/prisma';
 import {
-  assertFlowCallbacksReachable, BillingError, canEnrollAutoRenew, catalogueAnnualPrice, findFlowItem, flowRequest, getFlowConfiguration, getFlowEnvironment,
+  assertFlowCallbacksReachable, BillingError, canEnrollAutoRenew, catalogueAnnualPrice, findFlowItem, flowRequest, getFlowCallbackOrigin, getFlowConfiguration, getFlowEnvironment,
   safeFlowCheckout, type FlowCustomer, type FlowInvoice, type FlowPayment, type FlowPlan, type FlowSubscription,
 } from '@/lib/flow';
 import { flowDate, flowPaymentDate, isOutsidePayment, paymentMatchesInvoice, verifyFlowInvoice, verifyFlowInvoicePeriod } from '@/lib/billing-validation';
@@ -61,19 +61,19 @@ export async function readPurchasablePlan(planId: string, expectedAmount: number
 }
 
 async function ensureFlowPlan(subscription: BillingSubscription, plan: { id: string; name: string; amount: number; cycle: BillingCycle }) {
-  const configuration = getFlowConfiguration();
+  const callbackOrigin = await getFlowCallbackOrigin(getFlowConfiguration());
   const interval = plan.cycle === 'ANNUAL' ? 4 : 3;
-  const version = createHash('sha256').update(plan.id + ':' + plan.amount + ':' + configuration.publicUrl + (interval === 4 ? ':annual' : '')).digest('hex').slice(0, 12);
+  const version = createHash('sha256').update(plan.id + ':' + plan.amount + ':' + callbackOrigin + (interval === 4 ? ':annual' : '')).digest('hex').slice(0, 12);
   const planId = 'theia_' + subscription.id + '_' + version;
   let remote = await findFlowItem<FlowPlan>('plans/list', { filter: subscription.id },
     (item) => item.planId === planId);
   if (!remote) {
-    await assertFlowCallbacksReachable(configuration.publicUrl, 'renewal');
+    await assertFlowCallbacksReachable(callbackOrigin, 'renewal');
     remote = await flowRequest<FlowPlan>('plans/create', {
       planId, name: plan.name + ' · ' + subscription.id, amount: plan.amount,
       currency: 'CLP', interval, interval_count: 1, trial_period_days: 0,
       days_until_due: 0, charges_retries_number: 0,
-      urlCallback: configuration.publicUrl + '/api/payments/flow/' + subscription.id + '/confirm',
+      urlCallback: callbackOrigin + '/api/payments/flow/' + subscription.id + '/confirm',
     }, 'POST');
   }
   if (remote.planId !== planId || Number(remote.amount) !== plan.amount || remote.currency !== 'CLP' ||
@@ -454,8 +454,8 @@ export async function registerBillingCard(id: string, expectedAmount: number, ex
       }
     }
     if (!addWhenLinked && await syncApprovedCardRegistration(subscription)) return;
-    const configuration = getFlowConfiguration();
-    await assertFlowCallbacksReachable(configuration.publicUrl, 'card');
+    const callbackOrigin = await getFlowCallbackOrigin(getFlowConfiguration());
+    await assertFlowCallbacksReachable(callbackOrigin, 'card');
     if (subscription.providerStartDate) {
       const remote = await syncSubscription(subscription);
       if (remote.invoices.some((invoice) => invoice.status === 0 && flowDate(invoice.period_start) < subscription.providerStartDate!)) {
@@ -464,7 +464,7 @@ export async function registerBillingCard(id: string, expectedAmount: number, ex
     }
     const result = await flowRequest<{ url: string; token: string }>('customer/register', {
       customerId: subscription.flowCustomerId,
-      url_return: configuration.publicUrl + '/api/payments/flow/' + id + '/card',
+      url_return: callbackOrigin + '/api/payments/flow/' + id + '/card',
     }, 'POST');
     if (!result.token || result.token.length > 250) throw new BillingError('Flow no pudo iniciar el registro.');
     const url = new URL(safeFlowCheckout(result.url));
@@ -763,10 +763,129 @@ export async function cancelPlanChange(id: string) {
   });
 }
 
+type AdminPaymentChange = { subscriptionId: string; invoiceId: string; corrected: boolean };
+type AdminTermsOutcome = 'terms-update' | 'terms-renewal-updated' | 'terms-scheduled' | 'terms-approval' |
+  'terms-provider-pending' | 'payment-link-pending' | AdminPaymentChange;
+
+async function cancelOriginalFirstCharge(subscription: LockedSubscription, flowInvoiceId: number | null) {
+  let providerId = subscription.flowSubscriptionId;
+  if (!providerId && subscription.flowCustomerId && subscription.flowPlanId) {
+    const recovered = await findFlowItem<FlowSubscription>('customer/getSubscriptions', { customerId: subscription.flowCustomerId },
+      (item) => item.planId === subscription.flowPlanId &&
+        (!item.external_subscription_id || item.external_subscription_id === subscription.id));
+    providerId = recovered?.subscriptionId ?? null;
+  }
+  if (!providerId) {
+    if (flowInvoiceId !== null) throw new BillingError('Revisa en Flow el cobro anterior antes de corregirlo.');
+    return null;
+  }
+
+  const scope = { ...subscription, flowSubscriptionId: providerId };
+  const parameters = { subscriptionId: providerId };
+  function verifyOriginal(remote: FlowSubscription) {
+    if (remote.subscriptionId !== providerId || remote.customerId !== subscription.flowCustomerId ||
+        remote.planId !== subscription.flowPlanId || ![0, 1, 2, 4].includes(remote.status) ||
+        !Array.isArray(remote.invoices) || remote.invoices.length > 1 ||
+        remote.new_plan_scheduled_change_date || remote.cancel_at_period_end) {
+      throw new BillingError('El contrato en Flow requiere revisión antes de corregir el primer cobro.');
+    }
+  }
+
+  const remote = await flowRequest<FlowSubscription>('subscription/get', parameters);
+  verifyOriginal(remote);
+  const customer = await flowRequest<FlowCustomer>('customer/get', { customerId: remote.customerId });
+  if (customer.customerId !== remote.customerId || customer.pay_mode === 'auto' || customer.last4CardDigits) {
+    throw new BillingError('El atleta tiene un medio de cobro registrado. Revisa el cobro en Flow antes de corregirlo.');
+  }
+  if (remote.status !== 4 || remote.invoices.some((invoice) => invoice.status === 0)) {
+    await assertFlowCallbacksReachable(await getFlowCallbackOrigin(getFlowConfiguration()), 'renewal');
+  }
+
+  const [invoice] = remote.invoices;
+  if (flowInvoiceId !== null && invoice?.id !== flowInvoiceId) {
+    throw new BillingError('La mensualidad de Flow cambió. Revisa el cobro antes de corregirlo.');
+  }
+  if (invoice) {
+    const invoiceParameters = { invoiceId: invoice.id };
+    const before = await flowRequest<FlowInvoice>('invoice/get', invoiceParameters);
+    verifyFlowInvoice(before, scope);
+    if (before.id !== invoice.id || Number(before.amount) !== subscription.amount || before.status === 1 ||
+        before.payment?.status === 2 || before.payment?.pending_info) {
+      throw new BillingError('El primer cobro cambió o tiene un pago en verificación. Revisa el estado antes de corregirlo.');
+    }
+    if (before.status === 0) {
+      await flowRequest('invoice/cancel', invoiceParameters, 'POST');
+      const canceled = await flowRequest<FlowInvoice>('invoice/get', invoiceParameters);
+      verifyFlowInvoice(canceled, scope);
+      if (canceled.id !== invoice.id || canceled.status !== 2 || canceled.payment?.status === 2 || canceled.payment?.pending_info) {
+        throw new BillingError('Flow todavía no confirma la anulación del cobro anterior. Reintenta la corrección.');
+      }
+    }
+  }
+
+  if (remote.status !== 4) await flowRequest('subscription/cancel', { ...parameters, at_period_end: 0 }, 'POST');
+  const closed = await flowRequest<FlowSubscription>('subscription/get', parameters);
+  verifyOriginal(closed);
+  if (closed.status !== 4 || closed.invoices.some((item) => item.id !== invoice?.id || item.status !== 2 ||
+      item.payment?.status === 2 || item.payment?.pending_info)) {
+    throw new BillingError('Flow todavía no confirma el cierre del cobro anterior. Reintenta la corrección.');
+  }
+  return { id: providerId, invoiceId: invoice?.id ?? null };
+}
+
+async function replaceFirstAdminCharge(subscription: LockedSubscription, actorId: string,
+  plan: Awaited<ReturnType<typeof readCommercialPlan>>, terms: BillingCommercialTerms) {
+  if (!subscription.startedOn || !subscription.providerStartDate || !subscription.user.email ||
+      subscription.paidUntil || subscription.autoRenew || subscription.cardLast4 || subscription.authorizedAt || subscription.registerToken ||
+      subscription.cancelAtPeriodEnd || subscription.nextFlowPlanId || subscription.nextCommercialTerms || subscription.providerReplacementPending) {
+    throw new BillingError('Solo se puede corregir directamente el primer cobro manual sin pagos ni cambios en curso.');
+  }
+
+  const { id, userId, environment, startedOn, providerStartDate } = subscription;
+  const [invoices, linkedCheckouts] = await Promise.all([
+    prisma.billingInvoice.findMany({ where: { subscriptionId: id, environment } }),
+    prisma.billingCheckout.count({ where: { environment, OR: [{ subscriptionId: id }, { replacesSubscriptionId: id }] } }),
+  ]);
+  const [invoice] = invoices;
+  if (invoices.length !== 1 || !invoice.isObligation || !['PENDING', 'CANCELED'].includes(invoice.status) ||
+      invoice.amount !== subscription.amount || invoice.adminAdjustmentKind || invoice.paidAt || invoice.flowOrder || invoice.reviewReason || linkedCheckouts) {
+    throw new BillingError('El cobro anterior tiene movimientos o ajustes. Revísalo antes de corregir el importe.');
+  }
+
+  getFlowConfiguration();
+  const previous = await cancelOriginalFirstCharge(subscription, invoice.flowInvoiceId);
+  if (!previous && invoice.checkoutUrl) throw new BillingError('Revisa el enlace anterior en Flow antes de corregir el cobro.');
+  return prisma.$transaction(async (tx): Promise<AdminPaymentChange> => {
+    await lockBillingAccount(tx, userId, environment);
+    const closedAt = new Date();
+    await tx.billingInvoice.update({ where: { id: invoice.id }, data: {
+      status: 'CANCELED', checkoutUrl: null, flowInvoiceId: previous?.invoiceId ?? invoice.flowInvoiceId,
+    } });
+    await tx.billingSubscription.update({ where: { id }, data: {
+      closedAt, cancelAtPeriodEnd: false, ...(previous && { flowSubscriptionId: previous.id, providerEndedAt: closedAt }),
+    } });
+    const replacement = await tx.billingSubscription.create({ data: {
+      userId, environment, planId: plan.id, planName: plan.name, amount: plan.amount, commercialTerms: terms,
+      startedOn, providerStartDate, billingCycle: plan.cycle,
+      invoices: { create: initialObligation(environment, plan, providerStartDate) },
+    }, select: { id: true, invoices: { select: { id: true } } } });
+    const [replacementInvoice] = replacement.invoices;
+    await tx.billingEvent.create({ data: {
+      userId, environment, actorId, reference: replacementInvoice.id, kind: 'Primer cobro corregido',
+      detail: { previousSubscriptionId: id, previousInvoiceId: invoice.id, before: invoice.amount, amount: plan.amount },
+    } });
+    return { subscriptionId: replacement.id, invoiceId: replacementInvoice.id, corrected: true };
+  });
+}
+
 export async function editAdminSubscription(id: string, actorId: string, selection: CommercialSelection, startsOn: Date | null) {
-  return withSubscription(id, async (subscription): Promise<'terms-update' | 'terms-renewal-updated' | 'terms-scheduled' | 'terms-approval' | 'terms-provider-pending' | 'payment-link-pending'> => {
+  return withSubscription(id, async (subscription): Promise<AdminTermsOutcome> => {
     if (subscription.closedAt) throw new BillingError('La suscripción ya finalizó.');
     const plan = await readCommercialPlan(prisma, selection, subscription.billingCycle);
+    if (subscription.startedOn && !subscription.paidUntil && subscription.amount > 0 && plan.amount > 0 &&
+        (subscription.planId !== plan.id || subscription.amount !== plan.amount)) {
+      return replaceFirstAdminCharge(subscription, actorId, plan, selection.terms);
+    }
     const event = {
       userId: subscription.userId, environment: subscription.environment, actorId, reference: id,
       detail: { plan: plan.name, previousPlan: subscription.planName, before: subscription.amount, amount: plan.amount, terms: selection.terms },
@@ -785,22 +904,28 @@ export async function editAdminSubscription(id: string, actorId: string, selecti
         await lockBillingAccount(tx, subscription.userId, subscription.environment);
         const draft = await tx.billingInvoice.findFirst({ where: { subscriptionId: id, environment: subscription.environment,
           status: 'PENDING', flowInvoiceId: null, isObligation: true } });
+        let newInvoiceId: string | null = null;
         if (plan.amount > 0 && firstCharge) {
           const data = initialObligation(subscription.environment, plan, firstCharge);
           if (draft) await tx.billingInvoice.update({ where: { id: draft.id }, data });
-          else await tx.billingInvoice.create({ data: { ...data, subscriptionId: id } });
+          else {
+            const created = await tx.billingInvoice.create({ data: { ...data, subscriptionId: id }, select: { id: true } });
+            newInvoiceId = created.id;
+          }
         } else if (draft) {
           await tx.billingInvoice.update({ where: { id: draft.id }, data: { status: 'CANCELED' } });
         }
         await tx.billingEvent.create({ data: { ...event, kind: 'Condiciones actualizadas' } });
-        return tx.billingSubscription.update({ where: { id }, data: {
+        const updatedSubscription = await tx.billingSubscription.update({ where: { id }, data: {
           planId: plan.id, planName: plan.name, amount: plan.amount, commercialTerms: selection.terms,
           providerStartDate: plan.amount > 0 ? firstCharge : null,
         } });
+        return { subscription: updatedSubscription, newInvoiceId };
       });
+      if (updated.newInvoiceId) return { subscriptionId: id, invoiceId: updated.newInvoiceId, corrected: false };
       if (plan.amount > 0) {
         try {
-          await syncSubscription(await ensureProviderSubscription({ ...updated, user: subscription.user }));
+          await syncSubscription(await ensureProviderSubscription({ ...updated.subscription, user: subscription.user }));
         } catch {
           return 'payment-link-pending';
         }

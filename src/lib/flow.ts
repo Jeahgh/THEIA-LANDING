@@ -1,12 +1,13 @@
 import { createHmac } from 'node:crypto';
 
 export type FlowEnvironment = 'sandbox' | 'production';
+const quickTunnelHost = /^(?:https:\/\/)?([a-z0-9-]+\.trycloudflare\.com)\/?$/i;
 
 export class BillingError extends Error {}
 
 export class FlowCallbackUnavailableError extends BillingError {
   constructor() {
-    super('El retorno seguro de Flow no está disponible por ahora. Inténtalo nuevamente en unos minutos.');
+    super('No se pudo verificar el retorno seguro de Flow.');
   }
 }
 
@@ -33,14 +34,21 @@ export function getFlowConfiguration() {
   const environment = getFlowEnvironment();
   const apiKey = process.env.FLOW_API_KEY?.trim();
   const secretKey = process.env.FLOW_SECRET_KEY?.trim();
-  let publicUrl: URL;
+  const configuredOrigin = process.env.FLOW_PUBLIC_URL?.trim() ||
+    (environment === 'production' ? process.env.AUTH_URL?.trim() : '');
+  const discoverTunnel = environment === 'sandbox' && process.env.NODE_ENV === 'development' &&
+    process.env.FLOW_SANDBOX_TUNNEL_DISCOVERY === '1' && (!configuredOrigin || quickTunnelHost.test(configuredOrigin));
+  let publicUrl: string | null = null;
   try {
-    publicUrl = new URL(process.env.FLOW_PUBLIC_URL ?? '');
-    if (publicUrl.protocol !== 'https:' || publicUrl.username || publicUrl.password ||
-        publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash ||
-        /^(localhost|127\.|0\.|10\.|192\.168\.|\[)/.test(publicUrl.hostname) ||
-        (environment === 'production' && /(?:^|\.)trycloudflare\.com\.?$/.test(publicUrl.hostname))) {
-      throw new Error();
+    if (!discoverTunnel) {
+      const url = new URL(configuredOrigin ?? '');
+      if (url.protocol !== 'https:' || url.username || url.password ||
+          url.pathname !== '/' || url.search || url.hash ||
+          /^(localhost|127\.|0\.|10\.|192\.168\.|\[)/.test(url.hostname) ||
+          (environment === 'production' && /(?:^|\.)trycloudflare\.com\.?$/.test(url.hostname))) {
+        throw new Error();
+      }
+      publicUrl = url.origin;
     }
   } catch {
     throw new BillingError('Configura FLOW_PUBLIC_URL con la dirección HTTPS pública de Theia o de tu túnel local.');
@@ -52,9 +60,29 @@ export function getFlowConfiguration() {
     environment,
     apiKey,
     secretKey,
-    publicUrl: publicUrl.origin,
+    publicUrl,
     apiUrl: environment === 'sandbox' ? 'https://sandbox.flow.cl/api/' : 'https://www.flow.cl/api/',
   };
+}
+
+export async function getFlowCallbackOrigin(configuration = getFlowConfiguration()) {
+  if (configuration.publicUrl !== null) return configuration.publicUrl;
+
+  try {
+    const response = await fetch('http://flow-tunnel:20241/quicktunnel', {
+      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(2500),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const { hostname } = await response.json();
+    const host = typeof hostname === 'string' ? quickTunnelHost.exec(hostname)?.[1] : null;
+    if (!host) {
+      throw new Error('El túnel todavía no tiene un dominio válido');
+    }
+    return 'https://' + host;
+  } catch (error) {
+    console.warn('[flow] No se pudo obtener el dominio del túnel local.', { reason: error instanceof Error ? error.message : 'unknown' });
+    throw new FlowCallbackUnavailableError();
+  }
 }
 
 const callbackHeader = 'X-Theia-Flow-Callback';
@@ -75,9 +103,12 @@ export async function assertFlowCallbacksReachable(origin: string, kind: keyof t
       const response = await fetch(origin + path, {
         method: 'HEAD', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
       });
-      if (response.status !== 204 || response.headers.get(callbackHeader) !== '1') throw new Error();
+      if (response.status !== 204 || response.headers.get(callbackHeader) !== '1') {
+        throw new Error(`${path} respondió HTTP ${response.status} sin la confirmación esperada`);
+      }
     }));
-  } catch {
+  } catch (error) {
+    console.warn('[flow] No se pudo verificar el retorno público.', { origin, kind, reason: error instanceof Error ? error.message : 'unknown' });
     throw new FlowCallbackUnavailableError();
   }
 }

@@ -5,9 +5,10 @@ import { redirect } from 'next/navigation';
 import { requireAdmin, requireBillingManager } from '@/lib/authz';
 import { editAdminSubscription, endAdminSubscription, refreshSubscription } from '@/lib/billing';
 import { billingAccountAvailable, enrollBillingAthlete, type CommercialSelection } from '@/lib/billing-enrollment';
+import { issuePaymentLink } from '@/lib/billing-payment-link';
 import { billingToday, canReplaceExpiredSubscription, formatBillingDate, formatClp, isBillingCycle, isBillingOverdue, type BillingCycle } from '@/lib/billing-format';
-import { getTrustedAppOrigin, renderOverduePaymentReminderEmail, sendEmail } from '@/lib/email-verification';
-import { BillingError, getFlowEnvironment } from '@/lib/flow';
+import { getTrustedAppOrigin, renderOverduePaymentReminderEmail, renderPaymentLinkEmail, sendEmail } from '@/lib/email-verification';
+import { BillingError, FlowApiError, getFlowEnvironment, safeFlowCheckout } from '@/lib/flow';
 import { prisma } from '@/lib/prisma';
 import { consumeRateLimit } from '@/lib/rate-limit';
 import { adminPaymentReturn, athleteBillingHref, one, reportDate } from './payment-filters';
@@ -65,23 +66,69 @@ export async function findRegistrationUsers(search: string) {
   return users.map(({ createdAt, ...user }) => ({ ...user, joinedOn: billingToday(createdAt) }));
 }
 
-async function notifyPayment(userId: string, subscriptionId: string, invoiceId?: string) {
+async function notifyPayment(userId: string, subscriptionId: string, invoiceId?: string, corrected = false) {
   const environment = getFlowEnvironment();
   const invoice = await prisma.billingInvoice.findFirst({
     where: { environment, subscriptionId, ...(invoiceId && { id: invoiceId }),
       status: 'PENDING', isObligation: true, adminAdjustmentKind: null, amount: { gt: 0 },
-      subscription: { userId, closedAt: null, autoRenew: false } },
+      subscription: { userId, closedAt: null, autoRenew: false, providerEndedAt: null, user: { isActive: true },
+        replacementCheckouts: { none: { environment, status: 'OPEN' } } } },
     include: { subscription: { include: { user: { select: { name: true, email: true } } } } },
     orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
   });
   const origin = getTrustedAppOrigin();
-  if (!invoice?.subscription.user.email || !origin) return false;
-  const url = new URL('/perfil/mensualidades/pagar/' + invoice.id, origin).href;
-  const text = `Hola ${invoice.subscription.user.name ?? 'atleta'}. Tu mensualidad de ${invoice.planName} es de ${formatClp(invoice.amount)} CLP. Vencimiento ${formatBillingDate(invoice.dueDate)}. Puedes pagar desde tu cuenta THEIA.`;
-  const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  return sendEmail({ to: invoice.subscription.user.email, subject: 'THEIA: Pago de mensualidad', text: text + '\n' + url,
-    html: `<p>${escape(text)}</p><p><a href="${escape(url)}">Pagar mensualidad</a></p>`,
-    logLabel: 'subscription-payment-link', devUrl: url });
+  const user = invoice?.subscription.user;
+  if (!invoice || !user?.email || !origin) return 'failed';
+  if (!invoice.checkoutUrl) return 'pending';
+  try {
+    safeFlowCheckout(invoice.checkoutUrl);
+  } catch {
+    console.warn('[subscription-payment-link] Se rechazó un enlace de Flow inválido.');
+    return 'pending';
+  }
+  const url = issuePaymentLink(origin, invoice, userId, environment);
+  if (!url) {
+    console.error('[subscription-payment-link] Falta el secreto para emitir enlaces de pago.');
+    return 'failed';
+  }
+  const message = renderPaymentLinkEmail({
+    name: user.name, plan: invoice.planName, amount: formatClp(invoice.amount) + ' CLP',
+    dueOn: formatBillingDate(invoice.dueDate), url, corrected,
+  });
+  try {
+    return await sendEmail({ ...message, to: user.email, logLabel: 'subscription-payment-link', devUrl: url }) ? 'sent' : 'failed';
+  } catch (error) {
+    const code = error instanceof Error && 'code' in error ? error.code : null;
+    const responseCode = error instanceof Error && 'responseCode' in error ? error.responseCode : null;
+    console.error('[subscription-payment-link] Falló el proveedor de correo.', {
+      code: typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,31}$/.test(code) ? code : null,
+      responseCode: typeof responseCode === 'number' && responseCode >= 400 && responseCode < 600 ? responseCode : null,
+    });
+    return 'failed';
+  }
+}
+
+async function prepareBillingPayment(userId: string, subscriptionId: string, success: string, sendLink: boolean,
+  invoiceId?: string, corrected = false) {
+  let flowPending = false;
+  try {
+    await refreshSubscription(subscriptionId);
+  } catch (error) {
+    flowPending = true;
+    console.warn('[subscription-payment-link] Flow dejó el cobro pendiente.',
+      error instanceof FlowApiError ? { status: error.status, providerCode: error.providerCode } :
+        error instanceof BillingError ? error.message : 'Error inesperado.');
+  }
+  if (!sendLink) return flowPending ? 'payment-link-pending' : success;
+
+  let email: Awaited<ReturnType<typeof notifyPayment>> = 'failed';
+  try {
+    email = await notifyPayment(userId, subscriptionId, invoiceId, corrected);
+  } catch {
+    console.error('[subscription-payment-link] No se pudo preparar el correo.');
+  }
+  if (email === 'sent') return success + '-email';
+  return flowPending || email === 'pending' ? 'payment-link-and-email-pending' : 'payment-email-pending';
 }
 
 export async function registerBillingAthlete(_previous: State, form: FormData): Promise<State> {
@@ -110,20 +157,7 @@ async function submitBillingEnrollment(form: FormData, actorId: string, previous
     if (!validId.test(userId) || !startsOn) throw new BillingError('Selecciona la cuenta de usuario y la fecha de inicio.');
     const subscription = await enrollBillingAthlete(userId, actorId, commercialSelection(form), startsOn, previous);
     if (subscription.amount > 0) {
-      try {
-        await refreshSubscription(subscription.id);
-      } catch {
-        outcome = 'payment-link-pending';
-      }
-      if (form.get('sendLink') === 'on') {
-        try {
-          if (await notifyPayment(userId, subscription.id)) {
-            if (outcome === success) outcome += '-email';
-          } else if (outcome === success) outcome = 'payment-email-pending';
-        } catch {
-          if (outcome === success) outcome = 'payment-email-pending';
-        }
-      }
+      outcome = await prepareBillingPayment(userId, subscription.id, success, form.get('sendLink') === 'on');
     }
   } catch (error) {
     return { ok: false, message: error instanceof BillingError ? error.message :
@@ -140,7 +174,9 @@ export async function saveBillingTerms(_previous: State, form: FormData): Promis
   try {
     checkLimit(actor.id);
     const subscription = await ownedActiveSubscription(form);
-    outcome = await editAdminSubscription(subscription.id, actor.id, commercialSelection(form), reportDate(form.get('startsOn')));
+    const changed = await editAdminSubscription(subscription.id, actor.id, commercialSelection(form), reportDate(form.get('startsOn')));
+    outcome = typeof changed === 'string' ? changed : await prepareBillingPayment(subscription.userId, changed.subscriptionId,
+      changed.corrected ? 'payment-corrected' : 'payment-added', true, changed.invoiceId, changed.corrected);
     refreshViews();
   } catch (error) {
     return { ok: false, message: error instanceof BillingError ? error.message : 'No se pudo actualizar la suscripción.' };
@@ -171,7 +207,20 @@ export async function emailBillingObligation(_previous: State, form: FormData): 
     checkLimit(actor.id);
     const subscription = await ownedActiveSubscription(form);
     const id = one(form.get('invoiceId'));
-    if (validId.test(id) && await notifyPayment(subscription.userId, subscription.id, id)) {
+    if (!validId.test(id)) return { ok: false, message: 'El cobro no está disponible.' };
+    let email = await notifyPayment(subscription.userId, subscription.id, id);
+    if (email === 'pending') {
+      try {
+        await refreshSubscription(subscription.id);
+        refreshViews();
+        email = await notifyPayment(subscription.userId, subscription.id, id);
+      } catch (error) {
+        console.warn('[subscription-payment-link] No se pudo preparar el cobro antes de enviarlo.',
+          error instanceof FlowApiError ? { status: error.status, providerCode: error.providerCode } : 'Flow no está disponible.');
+      }
+    }
+    if (email === 'pending') return { ok: false, message: 'El cobro todavía está pendiente en Flow. Puedes reintentar el envío desde esta ficha.' };
+    if (email === 'sent') {
       return { ok: true, message: 'Enlace de pago enviado.' };
     }
   } catch {

@@ -23,6 +23,7 @@ function loadRecovery({ fails = false } = {}) {
       hashVerificationToken: () => 'test-hashed-token',
       getPasswordResetIdentifier: (email) => `password-reset:${email}`,
       getTrustedAppOrigin: () => 'https://theia.example.test',
+      sendAccountCreatedEmail: async (message) => { messages.push(message); if (fails) throw new Error('Delivery failed'); return true; },
       sendPasswordResetEmail: async (message) => { messages.push(message); if (fails) throw new Error('Delivery failed'); return true; },
     },
   };
@@ -45,6 +46,19 @@ test('user and admin recovery store only the token hash, expire after one hour a
   const url = new URL(message.resetUrl);
   assert.equal(url.origin, 'https://theia.example.test');
   assert.equal(url.searchParams.get('token'), 'test-plain-token');
+});
+
+test('a newly created account uses the existing one-hour token and the initial password email', async () => {
+  const recovery = loadRecovery();
+  const email = 'athlete@example.test';
+  assert.equal(await recovery.sendUserPasswordReset({ email, name: 'Atleta' }, 'account-created'), true);
+  const [message] = recovery.messages;
+  const url = new URL(message.url);
+  assert.equal(message.setup, 'password');
+  assert.equal(message.to, email);
+  assert.equal(url.pathname, '/recuperar-contrasena');
+  assert.equal(url.searchParams.get('token'), 'test-plain-token');
+  assert.equal(recovery.writes.find(([type]) => type === 'create')[1].token, 'test-hashed-token');
 });
 
 test('failed delivery invalidates only the generated recovery token', async () => {

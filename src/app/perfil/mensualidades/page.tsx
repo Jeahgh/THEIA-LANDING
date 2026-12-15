@@ -65,7 +65,7 @@ export default async function MonthlyPaymentsPage({ searchParams }: {
     selected ? 0 : prisma.billingInvoice.count({ where: paidInvoices }),
     selected ? prisma.plan.findFirst({
       where: { isActive: true, currency: 'CLP', price: { gte: 350 }, OR: [{ slug: selected }, { id: selected }] },
-      select: { id: true, name: true, price: true, modality: true, annualPrice: true },
+      select: { id: true, name: true, price: true, annualPrice: true },
     }) : null,
     prisma.billingProfile.findUnique({
       where: { userId: user.id }, select: { name: true, address: true, city: true, region: true, country: true },
@@ -144,17 +144,15 @@ export default async function MonthlyPaymentsPage({ searchParams }: {
   const payable = configured && !subscription?.autoRenew && !subscription?.providerEndedAt ? pending.filter((invoice) => !invoice.adminAdjustmentKind) : [];
   const paymentHref = payable.length === 1 ? '/perfil/mensualidades/pagar/' + payable[0].id : null;
   const payFromCatalogue = needsRenewal && canChooseNew && openSubscription?.providerEndedAt && restartHref !== '/planes';
-  const paymentLabel = needsRenewal ? 'Pagar plan' : 'Pagar';
-  const paymentClass = needsRenewal ? styles.monthlyAction : styles.primaryLink;
   const paymentLink = paymentHref ? (
-    <a href={paymentHref} target="_blank" rel="noopener noreferrer" className={paymentClass}>{paymentLabel} <span className="sr-only">(abre otra pestaña)</span></a>
+    <a href={paymentHref} className={styles.monthlyAction}>Pagar</a>
   ) : payable.length > 1 ? (
     <details id="pago-del-plan">
-      <summary className={paymentClass + ' cursor-pointer'}>{paymentLabel}</summary>
+      <summary className={styles.monthlyAction}>Pagar</summary>
       <ul className="mt-2 space-y-2 text-sm">
         {payable.map((invoice) => <li key={invoice.id}>
-          <a href={'/perfil/mensualidades/pagar/' + invoice.id} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-blue hover:underline">
-            {formatBillingMonth(invoice.periodStart)} · {formatClp(invoice.amount)} <span className="sr-only">(abre otra pestaña)</span>
+          <a href={'/perfil/mensualidades/pagar/' + invoice.id} className="font-semibold text-brand-blue hover:underline">
+            {formatBillingMonth(invoice.periodStart)} · {formatClp(invoice.amount)}
           </a>
         </li>)}
       </ul>
@@ -162,14 +160,14 @@ export default async function MonthlyPaymentsPage({ searchParams }: {
   ) : null;
   const renewalAction = formerPlan ? (
     canReactivate && restartHref !== '/planes'
-      ? <Link href={restartHref} className={styles.monthlyAction}>Pagar plan</Link>
+      ? <Link href={restartHref} className={styles.monthlyAction}>Pagar</Link>
       : <Link href="/planes" className={styles.secondaryLink}>Ver planes</Link>
   ) : payFromCatalogue && !paymentLink ? (
-    <Link href={restartHref} className={styles.monthlyAction}>Pagar plan</Link>
+    <Link href={restartHref} className={styles.monthlyAction}>Pagar</Link>
   ) : needsRenewal && openSubscription && configured && !openSubscription.providerEndedAt && !paymentLink ? (
     <form id="pago-del-plan" action={payMyOverduePlan}>
       <input type="hidden" name="subscriptionId" value={openSubscription.id} />
-      <BillingSubmit className={styles.monthlyAction}>{openSubscription.autoRenew ? 'Consultar pago' : 'Pagar plan'}</BillingSubmit>
+      <BillingSubmit className={styles.monthlyAction}>{openSubscription.autoRenew ? 'Consultar pago' : 'Pagar'}</BillingSubmit>
     </form>
   ) : null;
   const alertPaymentHref = paymentHref ?? (payFromCatalogue && !paymentLink ? restartHref : paymentLink || renewalAction ? '#pago-del-plan' : null);
@@ -187,7 +185,7 @@ export default async function MonthlyPaymentsPage({ searchParams }: {
         {!selected && needsRenewal && <p role="status" className={styles.overdueNotice}>
           Tu suscripción está vencida. {alertPaymentHref && <a href={alertPaymentHref} className="font-bold underline underline-offset-2">Regularizar pago</a>}
         </p>}
-        {error && <p role="alert" className="mb-6 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800">{error.slice(0, 400)}</p>}
+        {error && <ToastMessage key={error} message={error.slice(0, 400)} tone="error" duration={5000} />}
         {!error && notice && <ToastMessage key={notice} message={notice.slice(0, 400)} duration={3500}
           tone={notice === renewalNotice.enabled || notice === renewalNotice.disabled || notice === additionalCardNotice ? 'success' : 'info'} />}
         <BillingStatusRefresh watching={Boolean(configured && pending.length)}
@@ -198,7 +196,7 @@ export default async function MonthlyPaymentsPage({ searchParams }: {
           <PlanCheckout key={selected + ':' + params.cycle} plan={plan} name={user.name} email={user.email} details={details}
             searchEnabled={addressSearchEnabled}
             subscription={checkoutSubscription} annualPrice={plan ? catalogueAnnualPrice(plan) : null}
-            testAnnualPrice={environment === 'sandbox' && plan?.annualPrice === null} initialCycle={isBillingCycle(params.cycle) ? params.cycle : checkoutSubscription?.cycle ?? 'MONTHLY'}
+            initialCycle={isBillingCycle(params.cycle) ? params.cycle : checkoutSubscription?.cycle ?? 'MONTHLY'}
             vatBps={vatBps}
             firstPeriods={firstPeriods}
             action={checkoutAction} message={checkoutAction ? undefined : checkoutMessage}
@@ -231,7 +229,7 @@ export default async function MonthlyPaymentsPage({ searchParams }: {
             </section>
           ) : (
             <section aria-labelledby="subscription-heading" className="py-4 text-center sm:py-5">
-              <h2 id="subscription-heading" className="text-lg font-bold text-brand-navy">Aún no tienes una suscripción activa.</h2>
+              <h2 id="subscription-heading" className="text-lg font-normal text-brand-navy">Aún no tienes una suscripción activa.</h2>
               {canReactivate ? <div className="mt-5 flex flex-wrap justify-center gap-3">
                 <Link href={restartHref} className={styles.primaryLink}>Reactivar suscripción</Link>
                 {restartHref !== '/planes' && <Link href="/planes" className={styles.secondaryLink}>Ver otros planes</Link>}

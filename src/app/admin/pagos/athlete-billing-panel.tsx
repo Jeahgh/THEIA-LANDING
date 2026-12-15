@@ -28,7 +28,7 @@ export async function AthleteBillingDetail({ id, environment, page, backHref, co
     }),
     prisma.billingInvoice.findMany({ where: { environment, subscription: scope, status: 'PENDING', amount: { gt: 0 }, isObligation: true },
       orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
-      select: { subscriptionId: true, dueDate: true, amount: true },
+      select: { id: true, subscriptionId: true, dueDate: true, amount: true, adminAdjustmentKind: true },
     }),
   ]);
   if (!athlete || (!subscription && (contract || !admin))) notFound();
@@ -76,6 +76,8 @@ export async function AthleteBillingDetail({ id, environment, page, backHref, co
   const canEditTerms = admin && active && target && availablePlans.length > 0 &&
     !active.nextConfirmedAt && !active.cancelAtPeriodEnd && !active.providerReplacementPending;
   const canReactivate = eligible && subscription && availablePlans.length > 0;
+  const emailInvoice = admin && active && !active.autoRenew && athlete.isActive && athlete.email
+    ? contractPending.find((invoice) => !invoice.adminAdjustmentKind) : undefined;
 
   return <AthleteBillingDialog name={name} closeHref={backHref} avatar={avatar} subtitle={subtitle}>
     <PaymentFeedback {...{ error, saved }} />
@@ -100,8 +102,11 @@ export async function AthleteBillingDetail({ id, environment, page, backHref, co
         {active.providerReplacementPending ? 'Próximo cobro pendiente de confirmación en Flow' : active.nextConfirmedAt ? 'Próxima tarifa programada' :
           active.nextCommercialTerms === 'SCHOLARSHIP' ? 'Beca por confirmar en Flow' : 'Cambio por confirmar'} · {active.nextPlanName} · {formatClp(active.nextAmount ?? 0)} · {formatBillingDate(active.nextChangeDate)}
       </p>}
-      editor={canEditTerms ? { target, today, plans: availablePlans, current: { planId: active.planId, amount: active.amount, terms: condition } } : undefined}
+      editor={canEditTerms ? { target, today, plans: availablePlans,
+        firstChargePending: Boolean(active.startedOn && !active.paidUntil && !active.autoRenew && contractPending.length === 1),
+        current: { planId: active.planId, amount: active.amount, terms: condition } } : undefined}
       reminder={overdue && target && athlete.isActive && athlete.email ? target : undefined}
+      paymentLink={target && emailInvoice ? { target, invoiceId: emailInvoice.id } : undefined}
     />
     <div id="historial" className={styles.section + ' ' + styles.history + ' scroll-mt-4'}>
       <AthletePaymentHistory scope={scope} page={page} returnTo={href(page)} href={(next) => href(next) + '#historial'} admin={admin} />

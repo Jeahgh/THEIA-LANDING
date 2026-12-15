@@ -49,7 +49,7 @@ Prisma 7 y PostgreSQL. Sitio público: [theiasport.cl](https://theiasport.cl).
 3. Arranca el entorno de desarrollo.
 
    ```bash
-   docker compose up --build --watch
+   docker compose up --build --force-recreate --remove-orphans --watch
    ```
 
    Docker usa las versiones de Node y PostgreSQL fijadas en el repositorio,
@@ -85,15 +85,28 @@ Después de editar `.env.development.local`, detén Compose con `Ctrl+C` y vuelv
 
 ### Trabajo habitual
 
-- `docker compose up --build --watch` inicia PostgreSQL y la web. `npm run dev` ejecuta el mismo comando si ya tienes npm instalado.
+- `npm run dev` arranca Compose con sincronización de cambios. Si configuraste las claves de Flow Sandbox, también inicia el túnel local cuando hace falta. [Pagos con Flow](docs/pagos-flow.md).
+- `docker compose ps -a` muestra los contenedores del proyecto local.
 - `docker compose exec web ./node_modules/.bin/prisma migrate status` comprueba las migraciones locales.
 - `docker compose logs -f web` muestra los registros de la web.
 
 Compose sincroniza los cambios en `src` y `public` mientras trabajas. Si cambia
-el archivo de bloqueo o el esquema de Prisma, reconstruye la imagen. Al cambiar
-de rama o incorporar cambios con Git, puedes detener Compose con `Ctrl+C` y
-arrancar de nuevo con el mismo comando. El volumen de PostgreSQL y la carpeta
-local `public/uploads` conservan sus datos. Cada equipo tiene su propia base local.
+el archivo de bloqueo o el esquema de Prisma, reconstruye la imagen.
+
+Para continuar en otro equipo, detén Compose con `Ctrl+C` si está abierto en la
+terminal, sitúate en la misma rama, ejecuta `git pull --ff-only` y vuelve a arrancar
+con el comando de arriba. El arranque vuelve a crear los contenedores a partir de
+la imagen construida con el código y el cliente Prisma de esa revisión. También
+retira contenedores de servicios antiguos del mismo proyecto, como `migrate-1`.
+Usa este arranque después de actualizar Git. El botón de inicio de Docker Desktop
+reutiliza el contenedor existente.
+
+El volumen de PostgreSQL y la carpeta local `public/uploads` conservan sus datos.
+Cada equipo tiene su propia base y su propio `.env.development.local`. Compose
+usa el nombre `theia` aunque la carpeta del repositorio tenga otro nombre. Si ya
+tienes una base bajo otro proyecto en Docker Desktop, usa `docker compose -p
+NOMBRE_ANTERIOR` en los comandos para conservar el volumen de ese proyecto. Solo
+un proyecto puede usar los puertos 3000 y 5433 a la vez.
 
 ### Desarrollo y producción
 

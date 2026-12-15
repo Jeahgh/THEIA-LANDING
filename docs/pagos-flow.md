@@ -6,10 +6,10 @@ El entorno inicial es Flow Sandbox. Las tablas distinguen los datos de pruebas y
 
 ## Configurar las pruebas locales
 
-Con Docker abierto, inicia PostgreSQL local y la web desde la raíz del proyecto.
+Con Docker abierto, instala las dependencias si es el primer arranque y ejecuta desde la raíz del proyecto.
 
 ```bash
-docker compose up --build --watch
+npm run dev
 ```
 
 Añade estas variables a `.env.development.local`.
@@ -19,7 +19,7 @@ Añade estas variables a `.env.development.local`.
 | `FLOW_ENVIRONMENT` | `sandbox` |
 | `FLOW_API_KEY` | API key de tu cuenta de Flow Sandbox |
 | `FLOW_SECRET_KEY` | Secret key de esa misma cuenta |
-| `FLOW_PUBLIC_URL` | Origen HTTPS público del entorno de pruebas, por ejemplo `https://tu-tunel.example` |
+| `FLOW_PUBLIC_URL` | Opcional. Usa un origen HTTPS fijo si tienes un túnel administrado propio. |
 | `FLOW_SYNC_SECRET` | Secreto aleatorio de al menos 32 caracteres para la conciliación periódica |
 | `FLOW_ANNUAL_BILLING_ENABLED` | Habilita el año en producción para planes con precio anual configurado |
 | `FLOW_AUTO_RENEW_ENABLED` | Habilita nuevas autorizaciones de renovación en producción |
@@ -27,16 +27,13 @@ Añade estas variables a `.env.development.local`.
 
 Obtén las claves en [Mi cuenta de Flow Sandbox](https://sandbox.flow.cl/app/web/misDatos.php). La cuenta de pruebas y sus credenciales son independientes de producción. Revisa la habilitación de suscripciones y de los medios de pago en Flow.
 
-En local, conserva [http://localhost:3000](http://localhost:3000) como dirección para abrir THEIA en el navegador. Usa `FLOW_PUBLIC_URL` para el origen HTTPS que recibe los retornos de Flow. Introduce solo el origen, sin rutas ni parámetros.
+En local, conserva [http://localhost:3000](http://localhost:3000) como dirección para abrir THEIA en el navegador. Si defines un origen HTTPS propio para los retornos de Flow, introduce solo el origen, sin rutas ni parámetros.
 
-El perfil de Docker Compose para Sandbox inicia un [Quick Tunnel de Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) y un proxy que solo publica los cuatro retornos de Flow.
+Con las claves de Sandbox y sin un dominio fijo, `npm run dev` inicia un [Quick Tunnel de Cloudflare](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) y un proxy que solo publica los cuatro retornos de Flow. THEIA lee la dirección del túnel por la red privada de Compose al preparar cada operación. Puedes dejar `FLOW_PUBLIC_URL` vacío. Si quedó una dirección `trycloudflare.com` anterior, THEIA usa la que informa el contenedor activo.
 
-```bash
-docker compose --profile flow-tunnel up -d flow-tunnel
-docker compose logs flow-tunnel
-```
+Puedes comprobar la conexión con `docker compose logs flow-tunnel`. Si acaba de arrancar, espera a que registre la conexión con Cloudflare antes de abrir el enlace de pago. Cada equipo requiere sus propias variables locales y una base de pruebas independiente.
 
-Copia la dirección `https://...trycloudflare.com` del log en `FLOW_PUBLIC_URL` y recarga la configuración de la web con `docker compose up -d --no-deps --force-recreate web`. Mantén el contenedor `flow-tunnel` activo durante las pruebas. Si cambia la dirección, las órdenes y los planes ya registrados en Flow conservan las URLs que recibieron al crearse. Consulta el estado desde THEIA o usa la conciliación para recuperar esas confirmaciones.
+Un cambio de dirección se aplica a las nuevas órdenes y planes. Los registros ya creados en Flow conservan sus retornos originales. Puedes recuperar esas confirmaciones consultando el estado desde THEIA o mediante la conciliación. Usa un túnel administrado con un hostname propio en cada equipo si necesitas mantener los mismos retornos de Sandbox entre reinicios.
 
 Las claves pertenecen al servidor. Usa el archivo local de variables y el almacén de secretos del servidor cuando prepares producción.
 
@@ -54,7 +51,9 @@ Las claves pertenecen al servidor. Usa el archivo local de variables y el almac�
 
 El acceso al plan en THEIA empieza al confirmar el primer pago y dura hasta el último día cubierto. En Flow, la suscripción del próximo cobro puede figurar como **Inactiva** mientras espera su fecha de inicio.
 
-El precio anual se configura por plan. En Sandbox, los planes sin precio anual muestran una tarifa de prueba equivalente a doce mensualidades. En producción el año requiere precio anual y `FLOW_ANNUAL_BILLING_ENABLED=true`. La renovación automática requiere autorización expresa y su habilitación independiente en producción.
+El precio anual se configura por plan. En Sandbox, los planes sin precio anual muestran el equivalente a doce mensualidades. En producción el año requiere precio anual y `FLOW_ANNUAL_BILLING_ENABLED=true`. La renovación automática requiere autorización expresa y su habilitación independiente en producción.
+
+Los enlaces de cobro por correo se envían cuando la mensualidad ya tiene un enlace válido de Flow. Al abrirlos, THEIA comprueba la sesión, el importe y la vigencia de 24 horas del enlace antes de enviar al atleta a la pasarela en la misma pestaña. Si Flow aún está preparando el cobro, puedes reintentar el envío desde la ficha del atleta.
 
 El plan se crea sin período de prueba, con vencimiento al generar el importe y cero reintentos automáticos. El cambio de plan se solicita en la fecha final del ciclo que informa Flow y se presenta su cálculo antes de confirmarlo.
 
@@ -72,11 +71,11 @@ El registro de tarjeta vuelve por `/api/payments/flow/{subscriptionId}/card`. Se
 
 Antes de enviar un nuevo checkout, iniciar una inscripción o crear un plan recurrente, THEIA comprueba por HTTPS los retornos correspondientes. Cada ruta admite una consulta `HEAD` con un identificador de prueba como `flowcallbackprobe` y responde `204` con `X-Theia-Flow-Callback: 1`. Esta consulta verifica el enrutamiento sin consultar Flow ni crear una orden.
 
-Para recuperar avisos perdidos y consultar mensualidades pendientes, un programador de tareas puede invocar periódicamente `POST /api/payments/flow/reconcile` con la cabecera `Authorization: Bearer <FLOW_SYNC_SECRET>`. Cada ejecución consulta hasta 20 contratos, empezando por los que llevan más tiempo sin actualizarse. Este proceso consulta los contratos y pagos, mientras Flow se encarga de generar los cargos mensuales.
+Para recuperar avisos perdidos y consultar mensualidades pendientes, un programador de tareas invoca periódicamente `POST /api/payments/flow/reconcile` con la cabecera `Authorization: Bearer <FLOW_SYNC_SECRET>`. Cada ejecución consulta hasta 20 contratos y 12 intentos de contratación. Este proceso consulta los contratos y pagos, mientras Flow se encarga de generar los cargos mensuales. La [guía del VPS](despliegue-servidor.md) incluye el comando para programarlo.
 
 Puedes generar `FLOW_SYNC_SECRET` con `docker compose exec web node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` y guardar el resultado en tu archivo local de variables.
 
-Antes de pasar a producción, fija un origen HTTPS estable para los retornos y configura `AUTH_URL` con el origen público que usa el navegador. Usa el servidor publicado de THEIA o un [túnel administrado de Cloudflare con un hostname propio](https://developers.cloudflare.com/tunnel/concepts/). La aplicación rechaza los Quick Tunnels en producción. Verifica los cuatro retornos desde fuera del servidor, programa y monitoriza la conciliación, y prueba con el comercio correspondiente el primer cobro recurrente posterior a la cobertura inicial, los pagos tardíos y los cambios de ciclo.
+Antes de pasar a producción, configura `FLOW_ENVIRONMENT=production`, usa las credenciales del comercio de producción y fija `AUTH_URL` en el origen HTTPS público de THEIA. Flow usa ese origen por defecto. Define `FLOW_PUBLIC_URL` si los retornos tienen un origen HTTPS separado. Publica las rutas a través del proxy del servidor o de un [túnel administrado de Cloudflare con un hostname propio](https://developers.cloudflare.com/tunnel/concepts/). La aplicación rechaza los Quick Tunnels en producción. Verifica los cuatro retornos desde fuera del servidor, programa y monitoriza la conciliación, y prueba con el comercio correspondiente el primer cobro recurrente posterior a la cobertura inicial, los pagos tardíos y los cambios de ciclo.
 
 Para inspeccionar datos descartados de Sandbox, ejecuta `scripts/simular-depuracion-pagos-sandbox.sql` sobre el PostgreSQL local. Conserva los pagos y movimientos en revisión. Cualquier depuración posterior requiere autorización, una copia con `pg_dump` en un destino aprobado y cotejar las referencias abiertas con Flow antes de modificar filas.
 

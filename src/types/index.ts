@@ -64,7 +64,6 @@ export interface TrainingPlan {
   price: string;
   monthlyClp?: number;
   annualClp?: number | null;
-  isTestAnnualPrice?: boolean;
   modality: string;
   excerpt: string;
   idealFor?: string;

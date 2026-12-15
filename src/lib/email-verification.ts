@@ -49,8 +49,9 @@ function escapeEmailHtml(value: string) {
     .replace(/'/g, '&#039;');
 }
 
-function renderBillingEmail({ title, paragraphs, buttonLabel, url, requestsUrl, details = [] }: {
-  title: string; paragraphs: string[]; buttonLabel: string; url: string; requestsUrl: string; details?: string[][];
+function renderTheiaEmail({ title, paragraphs, buttonLabel, url, requestsUrl, note, details = [] }: {
+  title: string; paragraphs: string[]; buttonLabel: string; url: string;
+  requestsUrl?: string; note?: string; details?: string[][];
 }) {
   const rows = details.map(([label, value]) => `<tr>
     <th scope="row" align="left" style="padding:7px 12px;font-weight:normal;color:#46566a">${escapeEmailHtml(label)}</th>
@@ -59,18 +60,39 @@ function renderBillingEmail({ title, paragraphs, buttonLabel, url, requestsUrl, 
   return {
     subject: `THEIA: ${title}`,
     text: [title, '', ...paragraphs, '', ...details.map(([label, value]) => `${label} — ${value}`), '', buttonLabel, url,
-      '', 'Si necesitas ayuda, puedes enviar una solicitud desde tu perfil.', requestsUrl, '', 'Saludos,', 'Equipo THEIA'].join('\n'),
+      ...(note ? ['', note] : []),
+      ...(requestsUrl ? ['', 'Si necesitas ayuda, puedes enviar una solicitud desde tu perfil.', requestsUrl] : []),
+      '', 'Saludos,', 'Equipo THEIA'].join('\n'),
     html: `<div lang="es" style="padding:28px 14px;font-family:Arial,sans-serif;line-height:1.55;color:#14283f">
       <table role="presentation" width="100%" align="center" cellpadding="0" cellspacing="0" style="max-width:560px"><tr><td style="padding:12px 8px">
-        <p style="margin:0 0 28px;font-size:27px;font-weight:bold;letter-spacing:2px">THEIA</p>
+        <p style="margin:0;font-size:27px;font-weight:bold;letter-spacing:2px">THEIA</p>
+        <p style="margin:0 0 28px;font-size:11px;font-weight:bold;letter-spacing:1.5px;color:#46566a">TRIATHLON PERFORMANCE</p>
         <h1 style="margin:0 0 16px;font-size:23px;line-height:1.25">${escapeEmailHtml(title)}</h1>
         ${paragraphs.map((paragraph) => `<p style="margin:0 0 14px">${escapeEmailHtml(paragraph)}</p>`).join('')}
         ${rows ? `<table aria-label="Resumen del pago" width="100%" cellspacing="0" style="background:#f3f6fa;font-size:14px">${rows}</table>` : ''}
         <p style="margin:22px 0 24px"><a href="${escapeEmailHtml(url)}" style="display:inline-block;padding:11px 17px;border-radius:6px;background:#126149;color:#fff;font-weight:bold;text-decoration:none">${escapeEmailHtml(buttonLabel)}</a></p>
-        <p>Si necesitas ayuda, puedes <a href="${escapeEmailHtml(requestsUrl)}" style="color:#12519a">enviar una solicitud</a> desde tu perfil.</p>
+        ${note ? `<p style="font-size:13px;color:#46566a">${escapeEmailHtml(note)}</p>` : ''}
+        ${requestsUrl ? `<p>Si necesitas ayuda, puedes <a href="${escapeEmailHtml(requestsUrl)}" style="color:#12519a">enviar una solicitud</a> desde tu perfil.</p>` : ''}
         <p style="margin-bottom:0">Saludos,<br>Equipo THEIA</p>
       </td></tr></table></div>`,
   };
+}
+
+export function renderPaymentLinkEmail({ name, plan, amount, dueOn, url, corrected = false }: {
+  name: string | null; plan: string; amount: string; dueOn: string; url: string; corrected?: boolean;
+}) {
+  const firstName = name?.trim().split(/\s+/)[0];
+  return renderTheiaEmail({
+    title: corrected ? 'Pago de mensualidad actualizado' : 'Pago de mensualidad', url, buttonLabel: 'Pagar mensualidad',
+    requestsUrl: new URL('/perfil/solicitudes', url).href,
+    note: 'Este enlace está habilitado por 24 horas. Si vence, puedes abrir el cobro desde Mis mensualidades o solicitar un nuevo enlace.',
+    paragraphs: [
+      firstName ? `Hola, ${firstName}.` : 'Hola.',
+      corrected ? 'Actualizamos el importe de este cobro. Ingresa a tu cuenta THEIA desde este enlace para pagar el monto correcto.' :
+        'Ya puedes consultar tu mensualidad en tu cuenta THEIA y abrir el pago desde este enlace.',
+    ],
+    details: [['Plan', plan], ['Importe a pagar', amount], ['Vencimiento', dueOn]],
+  });
 }
 
 export function renderPaymentReceiptEmail({ plan, amount, period, paidOn, paidTime, url }: {
@@ -81,7 +103,7 @@ export function renderPaymentReceiptEmail({ plan, amount, period, paidOn, paidTi
   paidTime: string | null;
   url: string;
 }) {
-  return renderBillingEmail({
+  return renderTheiaEmail({
     title: 'Pago confirmado', url, buttonLabel: 'Descargar comprobante', requestsUrl: new URL('/perfil/solicitudes', url).href,
     paragraphs: ['Adjuntamos tu comprobante de pago en PDF. También puedes consultarlo desde Mis mensualidades.'],
     details: [
@@ -96,7 +118,7 @@ export function renderOverduePaymentReminderEmail({ name, plan, amount, dueOn, u
   name: string | null; plan: string; amount: string | null; dueOn: string | null; url: string; canPay: boolean;
 }) {
   const firstName = name?.trim().split(/\s+/)[0];
-  return renderBillingEmail({
+  return renderTheiaEmail({
     title: 'Recordatorio de pago vencido', url, buttonLabel: canPay ? 'Pagar plan' : 'Regularizar suscripción',
     requestsUrl: new URL('/perfil/solicitudes', url).href,
     paragraphs: [
@@ -122,13 +144,13 @@ export function renderBillingNoticeEmail({ kind, plan, accessUntil, scheduled, o
   if (kind === 'ended') {
     const access = accessUntil ? `Puedes seguir usando tu plan hasta el ${accessUntil}.` :
       scheduled ? 'Conservarás el acceso hasta que termine el período vigente.' : 'Tu suscripción ya finalizó.';
-    return renderBillingEmail({ title, requestsUrl, url, buttonLabel: 'Renovar plan',
+    return renderTheiaEmail({ title, requestsUrl, url, buttonLabel: 'Renovar plan',
       paragraphs: [scheduled ? `Confirmamos la baja de ${plan} al finalizar el período vigente.` : `Confirmamos la baja de ${plan}.`,
         access, 'Si decides volver, puedes revisar las opciones de renovación en tu perfil.'],
     });
   }
   const enabled = kind === 'enabled';
-  return renderBillingEmail({ title, requestsUrl, url, buttonLabel: 'Gestionar renovación',
+  return renderTheiaEmail({ title, requestsUrl, url, buttonLabel: 'Gestionar renovación',
     paragraphs: enabled ? [`Activamos la renovación automática de ${plan}. Los próximos períodos se cobrarán con tu tarjeta registrada.`]
       : [`Desactivamos la renovación automática de ${plan}. Puedes pagar las próximas mensualidades manualmente desde tu perfil.`],
   });
@@ -233,33 +255,48 @@ function renderLinkEmail({
   `;
 }
 
-export async function sendVerificationEmail({
-  to,
-  name,
-  verificationUrl,
-}: {
-  to: string;
-  name?: string | null;
-  verificationUrl: string;
+const accountSetup = {
+  verify: {
+    body: 'Confirma tu correo para activar tu cuenta y elegir tu contraseña.',
+    buttonLabel: 'Verificar mi correo',
+    note: 'Este enlace vence en 24 horas.',
+    logLabel: 'email-verification',
+  },
+  password: {
+    body: 'Elige tu contraseña para empezar a usar tu cuenta en THEIA.',
+    buttonLabel: 'Crear mi contraseña',
+    note: 'Este enlace vence en 1 hora.',
+    logLabel: 'account-created',
+  },
+  google: {
+    body: 'Ya puedes entrar a THEIA con Google y consultar tu perfil.',
+    buttonLabel: 'Ir a mi perfil',
+    note: undefined,
+    logLabel: 'account-created',
+  },
+} as const;
+
+export async function sendAccountCreatedEmail({ to, name, url, setup }: {
+  to: string; name?: string | null; url: string; setup: keyof typeof accountSetup;
 }) {
   const displayName = (name?.trim() || 'deportista').replace(/[\r\n]+/g, ' ').slice(0, 80);
-  const safeDisplayName = escapeEmailHtml(displayName);
-
+  const { body, buttonLabel, note, logLabel } = accountSetup[setup];
   return sendEmail({
     to,
-    subject: 'Verifica tu cuenta Theia',
-    html: renderLinkEmail({
-      title: 'Verifica tu cuenta',
-      greeting: `Hola ${safeDisplayName},`,
-      body: 'Confirma tu correo para activar tu cuenta y elegir tu contrasena en Theia.',
-      buttonLabel: 'Verificar y crear contrasena',
-      url: verificationUrl,
-      footer: 'Este enlace vence en 24 horas.',
+    ...renderTheiaEmail({
+      title: 'Tu cuenta ha sido creada',
+      paragraphs: [`Hola, ${displayName}.`, body],
+      buttonLabel, url, note,
     }),
-    text: `Hola ${displayName}, verifica tu cuenta en Theia: ${verificationUrl}`,
-    logLabel: 'email-verification',
-    devUrl: verificationUrl,
+    logLabel,
+    devUrl: url,
   });
+}
+
+export function sendVerificationEmail({ to, name, verificationUrl }: {
+  to: string; name?: string | null; verificationUrl: string;
+}) {
+  return sendAccountCreatedEmail({ to, name, url: verificationUrl, setup: 'verify' });
 }
 
 export async function sendPasswordResetEmail({

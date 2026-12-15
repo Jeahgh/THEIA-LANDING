@@ -40,6 +40,9 @@ export default function CheckoutBillingDetails({ details, name, email, searchEna
     <label className={styles.label + ' sm:col-span-2'}>Nombre de facturación
       <input className={styles.field} name="billingName" autoComplete="billing name" defaultValue={details?.name ?? name ?? ''} maxLength={120} required={required} />
     </label>
+    <label className={styles.label + ' sm:col-span-2'}>Correo
+      <input className={`${styles.field} ${styles.readonlyField}`} type="email" value={email ?? ''} readOnly />
+    </label>
     <BillingCountryField value={country} selectedCode={location.code} required={required} onChange={setCountry} onSelect={(next) => {
       setCountry(next.name);
       if (location.code !== next.code) setLocation({ code: next.code, region: '', city: '' });
@@ -65,9 +68,6 @@ export default function CheckoutBillingDetails({ details, name, email, searchEna
         {region?.communes.map((name) => <option key={name}>{name}</option>)}
       </select> : <input className={styles.field} name="billingCity" autoComplete="billing address-level2" required={required} maxLength={100}
         value={location.city} onChange={(event) => setLocation({ ...location, city: event.target.value })} />}
-    </label>
-    <label className={styles.label + ' sm:col-span-2'}>Correo
-      <input className={`${styles.field} ${styles.readonlyField}`} type="email" value={email ?? ''} readOnly />
     </label>
   </div>;
 }

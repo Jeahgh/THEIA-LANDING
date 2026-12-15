@@ -38,7 +38,7 @@ búsquedas ni datos personales. Después de guardar las variables, detén Compos
 con `Ctrl+C` y vuelve a arrancarlo:
 
 ```bash
-docker compose up --build --watch
+docker compose up --build --force-recreate --remove-orphans --watch
 ```
 
 La web aplica las migraciones pendientes al arrancar y el volumen de PostgreSQL

@@ -3,7 +3,7 @@ import { cancelSubscription, readPurchasablePlan, sendPendingReceipts } from '@/
 import { lockBillingAccount } from '@/lib/billing-account-lock';
 import { billingServicePeriod, billingToday, canReplaceExpiredSubscription, type BillingCycle } from '@/lib/billing-format';
 import { flowPaymentDate, verifyFlowInvoice } from '@/lib/billing-validation';
-import { assertFlowCallbacksReachable, BillingError, FlowApiError, flowRequest, getFlowConfiguration, getFlowEnvironment, safeFlowCheckout, type FlowCustomer, type FlowInvoice, type FlowPayment, type FlowSubscription } from '@/lib/flow';
+import { assertFlowCallbacksReachable, BillingError, FlowApiError, flowRequest, getFlowCallbackOrigin, getFlowConfiguration, getFlowEnvironment, safeFlowCheckout, type FlowCustomer, type FlowInvoice, type FlowPayment, type FlowSubscription } from '@/lib/flow';
 import { prisma } from '@/lib/prisma';
 
 const orderTimeout = 600;
@@ -78,8 +78,10 @@ export async function beginBillingCheckout(user: { id: string; email: string | n
     }
   }
 
+  let callbackOrigin: string;
   try {
-    await assertFlowCallbacksReachable(config.publicUrl, 'checkout');
+    callbackOrigin = await getFlowCallbackOrigin(config);
+    await assertFlowCallbacksReachable(callbackOrigin, 'checkout');
   } catch (error) {
     if (open) return checkoutResultPath(open.id);
     throw error;
@@ -134,7 +136,7 @@ export async function beginBillingCheckout(user: { id: string; email: string | n
   if (!reserved.create) return reserved.reusable && checkout.checkoutUrl ? safeFlowCheckout(checkout.checkoutUrl) : result;
 
   // La reserva ya está confirmada localmente. Otra pestaña nunca creará otra orden mientras esté abierta.
-  const providerUrl = `${config.publicUrl}/api/payments/flow/checkout/${checkout.id}`;
+  const providerUrl = `${callbackOrigin}/api/payments/flow/checkout/${checkout.id}`;
   const response = await flowRequest<{ flowOrder: number; url: string; token: string }>('payment/create', {
     commerceOrder: checkout.id, subject: plan.name + (cycle === 'ANNUAL' ? ' · Plan anual' : ' · Plan mensual'),
     currency: 'CLP', amount, email: user.email,

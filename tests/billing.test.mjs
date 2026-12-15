@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as flow from '../src/lib/flow.ts';
 import * as billingFormat from '../src/lib/billing-format.ts';
+import * as billingPaymentLink from '../src/lib/billing-payment-link.ts';
 import * as paymentNavigation from '../src/app/admin/pagos/payment-navigation.ts';
 import { billingToday, invoiceLabel, subscriptionLabel } from '../src/lib/billing-format.ts';
 import { readUrlEncodedBodyWithLimit, RequestBodyTooLargeError } from '../src/lib/http-body.ts';
@@ -125,6 +126,38 @@ test('missing credentials, invalid environments and nonpublic callback origins d
     const client = await loadModule('../src/lib/flow.ts', { 'node:crypto': { createHmac } }, { process: { env } });
     assert.equal(client.isFlowConfigured(), false);
   }
+});
+
+test('Compose Sandbox discovers the current tunnel and production uses the configured HTTPS domain', async () => {
+  const env = { NODE_ENV: 'development', FLOW_SANDBOX_TUNNEL_DISCOVERY: '1', FLOW_ENVIRONMENT: 'sandbox',
+    FLOW_API_KEY: 'fake', FLOW_SECRET_KEY: 'fake', FLOW_PUBLIC_URL: 'https://old.trycloudflare.com' };
+  let hostname = 'first.trycloudflare.com';
+  let discoveryCalls = 0;
+  const client = await loadModule('../src/lib/flow.ts', { 'node:crypto': { createHmac } }, {
+    process: { env }, AbortSignal, fetch: async (url, options) => {
+      assert.equal(url, 'http://flow-tunnel:20241/quicktunnel');
+      assert.equal(options.redirect, 'error');
+      assert.equal(options.cache, 'no-store');
+      discoveryCalls++;
+      return Response.json({ hostname });
+    },
+  });
+  assert.equal(client.isFlowConfigured(), true);
+  assert.equal(await client.getFlowCallbackOrigin(), 'https://first.trycloudflare.com');
+  hostname = 'https://second.trycloudflare.com';
+  assert.equal(await client.getFlowCallbackOrigin(), 'https://second.trycloudflare.com');
+  hostname = 'trycloudflare.com.example.test';
+  await assert.rejects(client.getFlowCallbackOrigin(), client.FlowCallbackUnavailableError);
+
+  env.FLOW_PUBLIC_URL = 'https://sandbox.example.test';
+  assert.equal(await client.getFlowCallbackOrigin(), env.FLOW_PUBLIC_URL);
+  env.FLOW_ENVIRONMENT = 'production';
+  env.FLOW_PUBLIC_URL = '';
+  env.AUTH_URL = 'https://theia.example.test';
+  assert.equal(await client.getFlowCallbackOrigin(), env.AUTH_URL);
+  env.FLOW_PUBLIC_URL = 'https://old.trycloudflare.com';
+  assert.equal(client.isFlowConfigured(), false);
+  assert.equal(discoveryCalls, 3);
 });
 
 test('a paid invoice requires matching customer, subscription, currency and provider-confirmed amounts', () => {
@@ -560,21 +593,21 @@ test('the catalogue sends the selected plan to the monthly preview and confirmat
   assert.deepEqual(operations.at(-1), ['confirm', 'owned']);
 });
 
-test('manual checkout rejects paid and automatic invoices but allows a pending manual payment', async () => {
+test('manual checkout returns paid invoices to history and opens Flow only for pending manual payments', async () => {
   const checkoutUrl = 'https://sandbox.flow.cl/app/web/pay.php?token=fixture';
-  let invoice = { subscriptionId: 'owned-contract', status: 'PAID', checkoutUrl, subscription: { autoRenew: false } };
+  let invoice = { subscriptionId: 'owned-contract', status: 'PAID', checkoutUrl, subscription: { userId: 'owner', autoRenew: false } };
   let refreshed = 0;
   const handler = await loadModule('../src/app/perfil/mensualidades/pagar/[id]/route.ts', {
-    'next/navigation': { notFound: () => assert.fail('The invoice belongs to the signed-in user') },
     'next/server': { NextResponse },
+    '@/auth': {},
     '@/lib/authz': { requireActiveUser: async () => ({ id: 'owner' }) },
+    '@/lib/billing-payment-link': billingPaymentLink,
     '@/lib/billing': { refreshSubscription: async (id) => {
       assert.equal(id, 'owned-contract');
       refreshed++;
       invoice = { ...invoice, checkoutUrl };
     } },
     '@/lib/prisma': { prisma: { billingInvoice: { findFirst: async ({ where }) => {
-      assert.equal(where.subscription.userId, 'owner');
       assert.equal(where.environment, 'sandbox');
       return invoice;
     } } } },
@@ -582,14 +615,16 @@ test('manual checkout rejects paid and automatic invoices but allows a pending m
   }, { process: { env: { NODE_ENV: 'development' } } });
   const request = new Request('http://localhost:3000/perfil/mensualidades/pagar/invoice');
   const context = { params: Promise.resolve({ id: 'invoice' }) };
+  const location = (response) => new URL(response.headers.get('location'), request.url);
   const paid = await handler.GET(request, context);
   assert.equal(paid.status, 303);
-  assert.match(decodeURIComponent(paid.headers.get('location')), /ya está pagada/);
-  invoice = { ...invoice, status: 'PENDING', subscription: { autoRenew: true } };
+  assert.equal(location(paid).pathname, '/perfil/mensualidades');
+  assert.equal(location(paid).hash, '#historial');
+  invoice = { ...invoice, status: 'PENDING', subscription: { userId: 'owner', autoRenew: true } };
   const automatic = await handler.GET(request, context);
   assert.equal(automatic.status, 303);
-  assert.match(decodeURIComponent(automatic.headers.get('location')), /cobro automático/);
-  invoice = { ...invoice, subscription: { autoRenew: false } };
+  assert.match(location(automatic).searchParams.get('error'), /cobro automático/);
+  invoice = { ...invoice, subscription: { userId: 'owner', autoRenew: false } };
   const manual = await handler.GET(request, context);
   assert.equal(manual.status, 303);
   assert.equal(manual.headers.get('location'), checkoutUrl);
