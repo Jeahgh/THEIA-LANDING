@@ -5,6 +5,7 @@
 import type { Metadata } from 'next';
 import HeroCarousel from '@/components/home/HeroCarousel';
 import UpcomingRaces from '@/components/home/UpcomingRaces';
+import Sponsors from '@/components/home/Sponsors';
 import NewsPreview from '@/components/home/NewsPreview';
 import Testimonials from '@/components/home/Testimonials';
 import { createPageMetadata } from '@/lib/seo';
@@ -23,6 +24,7 @@ export default function HomePage() {
     <>
       <HeroCarousel />
       <UpcomingRaces />
+      <Sponsors />
       <NewsPreview />
       <Testimonials />
     </>

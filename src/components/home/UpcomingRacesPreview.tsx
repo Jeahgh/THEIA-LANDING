@@ -7,7 +7,7 @@ const months = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', '
 
 export default function UpcomingRacesPreview({ races, today = getClubDate() }: { races: Race[]; today?: string }) {
   return (
-    <section id="upcoming-races" aria-labelledby="upcoming-races-title" className="section-padding bg-[#edf4fa]">
+    <section id="upcoming-races" aria-labelledby="upcoming-races-title" className="section-padding bg-linear-to-r from-bg-cream via-bg-warm to-brand-blue-pale">
       <div className="content-shell grid gap-10 lg:grid-cols-[0.9fr_1.35fr] lg:items-center lg:gap-20">
         <div>
           <p className="mb-4 text-lg font-bold tracking-[0.28em] text-[#42627b] sm:text-xl">THEIA</p>

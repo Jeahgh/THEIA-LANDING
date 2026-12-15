@@ -14,23 +14,23 @@ const connectionString = process.env.DATABASE_URL;
 function assertSafeDevelopmentDatabase(value: string | undefined) {
   if (!value || process.env.NODE_ENV === 'production') return;
 
-  let host: string;
+  let databaseUrl: URL;
 
   try {
-    const databaseUrl = new URL(value);
-    if (!['postgres:', 'postgresql:'].includes(databaseUrl.protocol)) {
-      throw new Error('DATABASE_URL debe usar postgresql:// o postgres://.');
-    }
-
-    if ([...databaseUrl.searchParams.keys()].some((key) => key.toLowerCase() === 'host')) {
-      throw new Error('DATABASE_URL no permite reemplazar el host mediante parametros.');
-    }
-
-    host = databaseUrl.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    databaseUrl = new URL(value);
   } catch {
     throw new Error('DATABASE_URL no contiene una URL valida de PostgreSQL.');
   }
 
+  if (!['postgres:', 'postgresql:'].includes(databaseUrl.protocol)) {
+    throw new Error('DATABASE_URL debe usar postgresql:// o postgres://.');
+  }
+
+  if ([...databaseUrl.searchParams.keys()].some((key) => key.toLowerCase() === 'host')) {
+    throw new Error('DATABASE_URL no permite reemplazar el host mediante parametros.');
+  }
+
+  const host = databaseUrl.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   const isDockerDevelopment = process.env.THEIA_DATABASE_TARGET === 'container'
     && process.env.THEIA_CONTAINER_CONTEXT === '1'
     && existsSync('/run/theia-container-context');

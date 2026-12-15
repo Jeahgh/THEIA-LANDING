@@ -53,7 +53,7 @@ export default function NewsCards({ articles }: { articles: NewsArticle[] }) {
           <NewsImageCarousel images={getNewsImages(featured).length ? getNewsImages(featured) : [fallbackImage]} title={featured.title} variant="featured" href={`/noticias/${featured.id}`} />
           <Link href={`/noticias/${featured.id}`} className="block p-5 outline-none sm:p-6">
             <NewsMeta article={featured} />
-            <h3 className="mt-3 break-words text-lg font-bold leading-tight text-text-primary sm:text-xl lg:text-2xl">
+            <h3 className="mt-3 break-words font-sans text-lg font-extrabold leading-tight tracking-normal text-text-primary sm:text-xl lg:text-2xl">
               {featured.title}
             </h3>
             <p className="mt-3 line-clamp-2 text-sm leading-relaxed text-text-secondary">{featured.excerpt}</p>
@@ -71,7 +71,7 @@ export default function NewsCards({ articles }: { articles: NewsArticle[] }) {
               </div>
               <Link href={`/noticias/${article.id}`} className="block min-w-0 flex-1 p-4 outline-none sm:p-5">
                 <NewsMeta article={article} includeDate={false} />
-                <h3 className="mb-2 mt-3 break-words text-base font-bold leading-tight text-text-primary">
+                <h3 className="mb-2 mt-3 break-words font-sans text-base font-extrabold leading-tight tracking-normal text-text-primary">
                   {article.title}
                 </h3>
                 <time dateTime={article.date} className="text-xs text-text-muted">
