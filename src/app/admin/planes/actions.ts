@@ -18,6 +18,17 @@ const parsePrice = (value: FormDataEntryValue | null) => {
   return Number.isFinite(price) ? price : 0;
 };
 
+function annualPriceField(form: FormData) {
+  if (!form.has('annualPrice')) return {};
+  const value = cleanText(form.get('annualPrice'));
+  if (!value) return { annualPrice: null };
+  const annualPrice = parsePrice(value);
+  if (!/^[\d.]+$/.test(value) || !Number.isSafeInteger(annualPrice) || annualPrice < 350 || annualPrice > 2_147_483_647) {
+    throw new Error('El precio anual debe ser un importe válido en pesos chilenos.');
+  }
+  return { annualPrice };
+}
+
 const parseFeatures = (value: FormDataEntryValue | null) =>
   String(value ?? '')
     .split(/\r?\n/)
@@ -76,6 +87,7 @@ export async function createPlan(formData: FormData) {
       modality: cleanText(formData.get('modality')),
       excerpt: cleanText(formData.get('excerpt')),
       price: parsePrice(formData.get('price')),
+      ...annualPriceField(formData),
       imageUrl: defaultPlanImage(category),
       imageAlt: `Imagen de ${name}`,
       sortOrder: (lastPlan?.sortOrder ?? 0) + 1,
@@ -117,6 +129,7 @@ export async function updatePlan(planId: string, formData: FormData) {
         modality: cleanText(formData.get('modality')),
         excerpt: cleanText(formData.get('excerpt')),
         price: parsePrice(formData.get('price')),
+        ...annualPriceField(formData),
         imageAlt: `Imagen de ${name}`,
         isActive: formData.get('isActive') === 'on',
       },

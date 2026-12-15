@@ -95,3 +95,10 @@ export async function readJsonBodyWithLimit(request: Request, maxBytes: number):
     throw new InvalidJsonBodyError();
   }
 }
+
+export async function readUrlEncodedBodyWithLimit(request: Request, maxBytes: number) {
+  const contentType = request.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+  if (contentType !== 'application/x-www-form-urlencoded') throw new InvalidFormDataBodyError();
+  const bytes = await readBodyBytesWithLimit(request, maxBytes);
+  return new URLSearchParams(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+}

@@ -3,13 +3,14 @@
 import { useState, useTransition } from 'react';
 import { requestProfilePasswordReset } from '@/app/perfil/actions';
 import ToastMessage from '@/components/ui/ToastMessage';
+import styles from './BillingWorkspace.module.css';
 
 export default function PasswordResetButton() {
   const [pending, startTransition] = useTransition();
   const [notice, setNotice] = useState<{ message: string; tone?: 'success' | 'error' | 'info'; key: number } | null>(null);
 
   return (
-    <div>
+    <>
       <button
         type="button"
         disabled={pending}
@@ -21,11 +22,11 @@ export default function PasswordResetButton() {
             setNotice((previous) => ({ message: 'No pudimos completar la solicitud. Inténtalo nuevamente.', tone: 'error', key: (previous?.key ?? 0) + 1 }));
           }
         })}
-        className="rounded-xl border-2 border-brand-blue px-6 py-3 font-semibold text-brand-blue transition-all hover:-translate-y-0.5 hover:bg-brand-blue hover:text-white disabled:cursor-wait disabled:opacity-60"
+        className={`${styles.profileAction} ${styles.passwordAction}`}
       >
         {pending ? 'Enviando correo...' : 'Cambiar contraseña'}
       </button>
       {notice && <ToastMessage key={notice.key} message={notice.message} tone={notice.tone} duration={3500} />}
-    </div>
+    </>
   );
 }

@@ -15,12 +15,13 @@ function load({ denied = false, limited = false, duplicate = false, race = false
     'next/navigation': { redirect: () => {} },
     '@/generated/prisma': { Role: { MEMBER: 'MEMBER', COACH: 'COACH', ADMIN: 'ADMIN' }, Prisma: { PrismaClientKnownRequestError: DatabaseError } },
     '@/lib/authz': { requireAdmin: async () => { calls.push(['authorize']); if (denied) throw new Error('Unauthorized'); return { id: 'actor' }; } },
+    '@/lib/email-verification': {},
     '@/lib/rate-limit': { consumeRateLimit: () => ({ allowed: !limited }) },
     '@/lib/prisma': { prisma: { user: {
       findUnique: async () => { calls.push(['find']); return duplicate ? { id: 'existing' } : null; },
       create: async ({ data }) => { if (race) throw new DatabaseError('P2002'); calls.push(['create', data]); return { id: 'fake-id', ...data }; },
     } } },
-    '@/lib/password-reset': { sendUserPasswordReset: async user => { calls.push(['email', user]); if (mailFails) throw new Error('Mail unavailable'); return mail; } },
+    '@/lib/password-reset': { sendUserPasswordReset: async (user, purpose) => { calls.push(['email', user, purpose]); if (mailFails) throw new Error('Mail unavailable'); return mail; } },
   };
   const exports = {};
   vm.runInNewContext(compiled, { exports, require: name => { assert.ok(name in modules, name); return modules[name]; } });
@@ -60,7 +61,9 @@ test('all supported roles use only validated fields and the user chooses their p
     assert.equal(result.created, true);
     const data = action.calls.find(([type]) => type === 'create')[1];
     assert.deepEqual({ ...data }, { name: 'Atleta Prueba', email: 'atleta@example.test', phone: '+56 9 1234 5678', role, isActive: true });
-    assert.equal(action.calls.filter(([type]) => type === 'email').length, 1);
+    const emails = action.calls.filter(([type]) => type === 'email');
+    assert.equal(emails.length, 1);
+    assert.equal(emails[0][2], 'account-created');
   }
 });
 

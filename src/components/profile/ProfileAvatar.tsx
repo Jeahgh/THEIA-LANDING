@@ -3,17 +3,18 @@
 import Image from 'next/image';
 import { useState } from 'react';
 
-export default function ProfileAvatar({ image, name, sizes }: {
+export default function ProfileAvatar({ image, name, sizes, fallbackText }: {
   image?: string | null;
   name?: string | null;
   sizes: string;
+  fallbackText?: string;
 }) {
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const source = image?.trim();
   const label = name?.trim() || 'Perfil';
 
   if (!source || source === failedImage) {
-    return <span role="img" aria-label={label}>{name?.trim().charAt(0).toLocaleUpperCase('es') || 'A'}</span>;
+    return <span role="img" aria-label={label}>{fallbackText || name?.trim().charAt(0).toLocaleUpperCase('es') || 'A'}</span>;
   }
 
   return (
