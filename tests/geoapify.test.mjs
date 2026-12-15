@@ -18,6 +18,14 @@ test('Geoapify results contain at most five distinct valid location suggestions'
   assert.deepEqual(readLocationSuggestions({ results: 'invalid' }), []);
 });
 
+test('Geoapify includes the address parts needed to fill the billing form', () => {
+  assert.deepEqual(readLocationSuggestions({ results: [{
+    place_id: 'provider-id', formatted: 'Avenida Providencia 1000, Santiago, Chile', address_line1: 'Avenida Providencia 1000',
+    country_code: 'cl', state: 'Región Metropolitana de Santiago', city: 'Santiago', municipality: 'Providencia',
+  }] }), [{ id: 'provider-id', label: 'Avenida Providencia 1000, Santiago, Chile', address: 'Avenida Providencia 1000',
+    countryCode: 'CL', region: 'Región Metropolitana de Santiago', city: 'Santiago', municipality: 'Providencia' }]);
+});
+
 test('Geoapify uses its fixed endpoint, encodes text and key, limits results and prioritizes Chile without excluding other countries', async () => {
   await searchGeoapifyLocations('Santiago & apiKey=forged', 'fake-unit-key', async (url, options) => {
     const parsed = new URL(url);
@@ -33,8 +41,14 @@ test('Geoapify uses its fixed endpoint, encodes text and key, limits results and
   await assert.rejects(searchGeoapifyLocations('Santiago', 'fake', async () => new Response('private upstream error', { status: 403 })), /geoapify_unavailable/);
 });
 
-const source = await readFile(new URL('../src/app/api/admin/locations/route.ts', import.meta.url), 'utf8');
-const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+async function compile(path) {
+  const source = await readFile(new URL(path, import.meta.url), 'utf8');
+  return ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+}
+
+const [shared, adminRoute, billingRoute] = await Promise.all([
+  compile('../src/lib/location-search.ts'), compile('../src/app/api/admin/locations/route.ts'), compile('../src/app/api/perfil/direcciones/route.ts'),
+]);
 
 function load({ user = { id: 'unit-test', role: 'ADMIN' }, key = 'fake-key', limited = false, burstLimited = false, budgetAllowed = true, budgetFails = false, fails = false } = {}) {
   const calls = [];
@@ -45,9 +59,13 @@ function load({ user = { id: 'unit-test', role: 'ADMIN' }, key = 'fake-key', lim
     '@/lib/location-search-budget': { reserveLocationSearch: async () => { calls.push('budget'); if (budgetFails) throw new Error('private DB error'); return { allowed: budgetAllowed, retryAfterSeconds: 3600 }; } },
     '@/lib/geoapify': { searchGeoapifyLocations: async query => { calls.push(['geoapify', query]); if (fails) throw new Error('private server error'); return [{ id: 'place-1', label: 'Santiago, Chile' }]; } },
   };
-  const exports = {};
-  vm.runInNewContext(compiled, { exports, Response, process: { env: { GEOAPIFY_API_KEY: key } }, require: name => { assert.ok(name in modules, name); return modules[name]; } });
-  return { post: exports.POST, calls };
+  function run(compiled) {
+    const exports = {};
+    vm.runInNewContext(compiled, { exports, Response, process: { env: { GEOAPIFY_API_KEY: key } }, require: name => { assert.ok(name in modules, name); return modules[name]; } });
+    return exports;
+  }
+  modules['@/lib/location-search'] = run(shared);
+  return { post: run(adminRoute).POST, billingPost: run(billingRoute).POST, calls };
 }
 const request = (body, type = 'application/json') => new Request('http://localhost/api/admin/locations', { method: 'POST', headers: { 'Content-Type': type }, body: typeof body === 'string' ? body : JSON.stringify(body) });
 
@@ -57,6 +75,16 @@ test('location endpoint denies anonymous users and non-admins before using quota
     assert.equal((await action.post(request({ query: 'Santiago' }))).status, status);
     assert.deepEqual(action.calls, ['authorize']);
   }
+});
+
+test('billing location lookup authenticates members and uses the same quota as competitions', async () => {
+  const anon = load({ user: null });
+  assert.equal((await anon.billingPost(request({ query: 'Santiago' }))).status, 401);
+  assert.deepEqual(anon.calls, ['authorize']);
+
+  const member = load({ user: { id: 'member', role: 'MEMBER' } });
+  assert.equal((await member.billingPost(request({ query: 'Santiago' }))).status, 200);
+  assert.deepEqual(member.calls, ['authorize', 'budget', ['geoapify', 'Santiago']]);
 });
 
 test('missing configuration, short queries, invalid input and rate limits do not consume the daily allowance or contact Geoapify', async () => {

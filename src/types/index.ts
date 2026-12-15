@@ -62,6 +62,8 @@ export interface TrainingPlan {
   category: 'running' | 'triatlon';
   name: string;
   price: string;
+  monthlyClp?: number;
+  annualClp?: number | null;
   modality: string;
   excerpt: string;
   idealFor?: string;

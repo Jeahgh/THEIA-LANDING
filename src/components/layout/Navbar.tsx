@@ -22,7 +22,15 @@ export default function Navbar() {
   const { data: session } = useSession();
   const hasActiveSession = Boolean(session?.user?.id && session.user.isActive);
   const isAdmin = hasActiveSession && session?.user?.role === 'ADMIN';
+  const isCoach = hasActiveSession && session?.user?.role === 'COACH';
   const userName = session?.user?.name?.split(' ')[0] ?? 'Atleta';
+  const profileLinks = [
+    { href: '/perfil', label: 'Editar perfil' },
+    { href: '/perfil/mensualidades', label: 'Mis mensualidades' },
+    { href: '/perfil/solicitudes', label: 'Solicitudes de pago' },
+    ...(isAdmin ? [{ href: '/admin', label: 'Panel de administración' }] : []),
+    ...(isCoach ? [{ href: '/admin/pagos', label: 'Gestionar suscripciones' }] : []),
+  ];
 
   useEffect(() => {
     const handleScroll = () => setIsScrolled(window.scrollY > 20);
@@ -104,7 +112,7 @@ export default function Navbar() {
                     onClick={() => setIsProfileMenuOpen((current) => !current)}
                     className="inline-flex items-center gap-3 px-1 py-1 text-sm font-semibold text-white transition-all duration-300 hover:-translate-y-0.5 hover:text-white/85"
                     aria-expanded={isProfileMenuOpen}
-                    aria-haspopup="menu"
+                    aria-controls={isProfileMenuOpen ? 'desktop-profile-options' : undefined}
                   >
                     <span>Hola, {userName}</span>
                     <span className="relative flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-white text-sm font-bold text-brand-blue ring-2 ring-white/35">
@@ -113,26 +121,23 @@ export default function Navbar() {
                   </button>
 
                   {isProfileMenuOpen && (
-                    <div className="absolute right-0 top-full mt-3 w-64 overflow-hidden rounded-2xl border border-border-subtle bg-white py-2 shadow-2xl shadow-brand-navy/20" role="menu">
+                    <div id="desktop-profile-options" className="absolute right-0 top-full mt-3 w-64 overflow-hidden rounded-2xl border border-border-subtle bg-white py-2 shadow-2xl shadow-brand-navy/20">
                       <div className="border-b border-border-subtle px-4 py-3">
                         <p className="font-semibold text-text-primary">{session.user.name ?? 'Atleta Theia'}</p>
                         <p className="truncate text-xs text-text-muted">{session.user.email}</p>
                       </div>
-                      <Link href="/perfil" onClick={() => setIsProfileMenuOpen(false)} className="block px-4 py-3 text-sm font-medium text-text-secondary transition-colors hover:bg-brand-blue-pale hover:text-brand-blue" role="menuitem">
-                        Editar perfil
-                      </Link>
-                      {isAdmin && (
-                        <Link href="/admin" onClick={() => setIsProfileMenuOpen(false)} className="block px-4 py-3 text-sm font-medium text-text-secondary transition-colors hover:bg-brand-blue-pale hover:text-brand-blue" role="menuitem">
-                          Panel de administracion
+                      {profileLinks.map(({ href, label }) => (
+                        <Link key={href} href={href} onClick={closeProfileMenu} aria-current={pathname === href ? 'page' : undefined}
+                          className="block px-4 py-3 text-sm font-medium text-text-secondary transition-colors hover:bg-brand-blue-pale hover:text-brand-blue aria-[current=page]:font-semibold aria-[current=page]:text-brand-navy">
+                          {label}
                         </Link>
-                      )}
+                      ))}
                       <button
                         type="button"
                         onClick={closeSession}
                         className="block w-full px-4 py-3 text-left text-sm font-medium text-red-600 transition-colors hover:bg-red-50"
-                        role="menuitem"
                       >
-                        Cerrar sesion
+                        Cerrar sesión
                       </button>
                     </div>
                   )}
@@ -186,9 +191,12 @@ export default function Navbar() {
               </button>
               {isMobileProfileOpen && (
                 <div id="mobile-profile-options" className="space-y-1 pl-[3.25rem]">
-                  <Link href="/perfil" onClick={closeMobileMenu} className="block rounded-lg px-4 py-3 text-[15px] font-semibold text-white transition-colors hover:bg-white/5">
-                    Editar perfil
-                  </Link>
+                  {profileLinks.map(({ href, label }) => (
+                    <Link key={href} href={href} onClick={closeMobileMenu} aria-current={pathname === href ? 'page' : undefined}
+                      className="block rounded-lg px-4 py-3 text-[15px] font-semibold text-white transition-colors hover:bg-white/5 aria-[current=page]:bg-white/10">
+                      {label}
+                    </Link>
+                  ))}
                   <button type="button" onClick={closeSession} className="block w-full rounded-lg px-4 py-3 text-left text-[15px] font-semibold text-red-400 transition-colors hover:bg-white/5 hover:text-red-300">
                     Cerrar sesión
                   </button>
@@ -208,15 +216,6 @@ export default function Navbar() {
               {link.label}
             </Link>
           ))}
-          {isAdmin && (
-            <Link
-              href="/admin"
-              onClick={closeMobileMenu}
-              className="block rounded-lg px-4 py-3 text-[15px] font-semibold text-white/80 transition-colors hover:bg-white/10 hover:text-white"
-            >
-              Admin
-            </Link>
-          )}
           {!hasActiveSession && (
             <div className="pt-2" onClick={closeMobileMenu}>
               <Button variant="white" size="md" href="/login" className="w-full">Unete al club</Button>

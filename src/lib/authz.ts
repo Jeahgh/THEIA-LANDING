@@ -60,3 +60,9 @@ export async function requireAdmin(callbackUrl = '/admin') {
   return user;
 }
 
+export async function requireBillingManager(callbackUrl = '/admin/pagos') {
+  const user = await requireActiveUser(callbackUrl);
+  if (user.role !== 'ADMIN' && user.role !== 'COACH') redirect('/');
+  return user;
+}
+

@@ -3,10 +3,20 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { LocationSuggestion } from '@/lib/geoapify';
 
-export default function LocationSearchField({ defaultValue = '', searchEnabled = false, className }: {
+export default function LocationSearchField({ defaultValue = '', searchEnabled = false, className, labelClassName,
+  label, name, searchUrl, maxLength = 500, placeholder, getOptionValue, onSelect, required = true }: {
   defaultValue?: string;
   searchEnabled?: boolean;
   className: string;
+  labelClassName?: string;
+  label: string;
+  name: string;
+  searchUrl: string;
+  maxLength?: number;
+  placeholder?: string;
+  required?: boolean;
+  getOptionValue?: (suggestion: LocationSuggestion) => string;
+  onSelect?: (suggestion: LocationSuggestion) => void;
 }) {
   const id = useId();
   const listId = `${id}-suggestions`;
@@ -29,7 +39,7 @@ export default function LocationSearchField({ defaultValue = '', searchEnabled =
     const timeout = setTimeout(async () => {
       setLoadingQuery(query);
       try {
-        const response = await fetch('/api/admin/locations', {
+        const response = await fetch(searchUrl, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ query }), signal: controller.signal,
         });
@@ -44,19 +54,21 @@ export default function LocationSearchField({ defaultValue = '', searchEnabled =
       }
     }, 350);
     return () => { clearTimeout(timeout); controller.abort(); };
-  }, [searchEnabled, dailyLimitReached, focused, query, value, selectedValue]);
+  }, [searchEnabled, dailyLimitReached, focused, query, value, selectedValue, searchUrl]);
 
   function select(suggestion: LocationSuggestion) {
-    setValue(suggestion.label);
-    setSelectedValue(suggestion.label);
+    const selected = (getOptionValue ? getOptionValue(suggestion) : suggestion.label).slice(0, maxLength);
+    setValue(selected);
+    setSelectedValue(selected);
     setHighlighted(-1);
+    onSelect?.(suggestion);
     input.current?.focus();
   }
 
   return <div onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
-    <label htmlFor={id} className="mb-1 block text-sm font-semibold text-text-primary">Ubicación</label>
+    <label htmlFor={id} className={labelClassName ?? 'mb-1 block text-sm font-semibold text-text-primary'}>{label}</label>
     <div className="relative">
-      <input ref={input} id={id} name="location" value={value} required maxLength={500} autoComplete="off" placeholder="Ciudad, recinto o dirección" className={className}
+      <input ref={input} id={id} name={name} value={value} required={required} maxLength={maxLength} autoComplete="off" placeholder={placeholder} className={className}
         role="combobox" aria-autocomplete="list" aria-expanded={showSuggestions} aria-controls={showSuggestions ? listId : undefined}
         aria-activedescendant={showSuggestions && highlighted >= 0 ? `${listId}-${highlighted}` : undefined}
         aria-describedby={!searchEnabled || dailyLimitReached || message ? `${id}-help` : undefined}
@@ -87,7 +99,7 @@ export default function LocationSearchField({ defaultValue = '', searchEnabled =
       <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer" className="underline">Geoapify</a>
       {' · © '}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" className="underline">OpenStreetMap</a>
     </p>}
-    {!searchEnabled && <p id={`${id}-help`} className="mt-1.5 text-xs text-text-secondary">Puedes escribir la ubicación. Las sugerencias de Geoapify están pendientes de activar.</p>}
+    {!searchEnabled && <p id={`${id}-help`} className="mt-1.5 text-xs text-text-secondary">Puedes ingresar este dato manualmente.</p>}
     {dailyLimitReached && <p id={`${id}-help`} role="status" className="mt-1.5 text-xs text-text-secondary">Se alcanzó el límite diario de sugerencias. Puedes escribir la ubicación.</p>}
     {message && <p id={`${id}-help`} role="status" className="mt-1.5 text-xs text-text-secondary">{message}</p>}
     {focused && searchEnabled && !dailyLimitReached && loadingQuery === query && <p role="status" className="mt-1.5 text-xs text-text-secondary">Buscando ubicaciones…</p>}

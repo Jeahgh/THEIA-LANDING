@@ -1,9 +1,11 @@
 import NextAuth from 'next-auth';
+import { after } from 'next/server';
 import Google from 'next-auth/providers/google';
 import Credentials from 'next-auth/providers/credentials';
 import { PrismaAdapter } from '@auth/prisma-adapter';
 import { compare } from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
+import { getTrustedAppOrigin, sendAccountCreatedEmail } from '@/lib/email-verification';
 import { clearRateLimit, consumeRateLimit, getClientAddress } from '@/lib/rate-limit';
 import {
   markSessionRevoked,
@@ -138,17 +140,29 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
   },
   events: {
-    async signIn({ user, account }) {
-      if (account?.provider === 'google' && user.id) {
-        try {
-          await prisma.user.updateMany({
-            where: { id: user.id, emailVerified: null },
-            data: { emailVerified: new Date() },
-          });
-        } catch (error) {
-          console.error('[auth] No se pudo marcar el correo Google como verificado.', error);
-        }
+    async signIn({ user, account, isNewUser }) {
+      if (account?.provider !== 'google' || !user.id) return;
+      try {
+        await prisma.user.updateMany({
+          where: { id: user.id, emailVerified: null },
+          data: { emailVerified: new Date() },
+        });
+      } catch (error) {
+        console.error('[auth] No se pudo marcar el correo Google como verificado.', error);
       }
+
+      const to = user.email;
+      if (!isNewUser || !to) return;
+      const origin = getTrustedAppOrigin();
+      if (!origin) return;
+      after(async () => {
+        try {
+          const url = new URL('/perfil', origin).href;
+          await sendAccountCreatedEmail({ to, name: user.name, url, setup: 'google' });
+        } catch (error) {
+          console.error('[account-created] No se pudo enviar el correo de bienvenida.', error);
+        }
+      });
     },
   },
 });

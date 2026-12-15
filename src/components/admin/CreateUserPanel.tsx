@@ -45,7 +45,7 @@ function CreateUserForm({ action, onCreated }: { action: CreateUserAction; onCre
     {error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}
     <footer className="mt-6 flex gap-3">
       <button type="button" disabled={pending} onClick={modal?.onClose} className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-60">Cancelar</button>
-      <button type="submit" disabled={pending} className="flex-1 rounded-xl bg-brand-navy px-4 py-3 text-sm font-semibold text-white hover:bg-brand-blue-vivid disabled:opacity-60">{pending ? 'Creando…' : 'Crear usuario'}</button>
+      <button type="submit" disabled={pending} className="flex-1 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60">{pending ? 'Creando…' : 'Crear usuario'}</button>
     </footer>
   </form>;
 }

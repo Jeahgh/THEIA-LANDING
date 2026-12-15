@@ -14,11 +14,27 @@ generadas. La imagen debe construirse desde un commit identificado.
 
 - Node.js del contenedor: rama 22, versión 22.12 o superior.
 - PostgreSQL accesible solo desde la red privada correspondiente.
-- Variables productivas configuradas en el servidor o secret manager.
+- Un archivo de variables productivas en el VPS o su gestor de secretos. Si el
+  despliegue usa un archivo, `THEIA_PRODUCTION_ENV_FILE` apunta a ese mismo archivo
+  para la web y para las migraciones.
 - Volumen persistente montado en `/app/public/uploads` para no perder archivos.
 - Nginx enviando `Host`, `X-Forwarded-For` y `X-Forwarded-Proto` al contenedor.
 
 No copies al repositorio archivos `.env`, certificados, backups ni uploads.
+
+## Variables del VPS
+
+| Uso | Variables |
+| --- | --- |
+| Aplicación | `AUTH_SECRET`, `AUTH_URL` y `NEXT_PUBLIC_APP_URL`. Usa el dominio público en las dos URLs. |
+| PostgreSQL | `DATABASE_URL` y `DIRECT_URL` si Prisma necesita una conexión directa distinta para migrar. |
+| Inicio con Google | `AUTH_GOOGLE_ID` y `AUTH_GOOGLE_SECRET`. |
+| Correo SMTP | `EMAIL_FROM`, `SMTP_HOST`, `SMTP_USER` y `SMTP_PASS`. Por defecto, el puerto es `587` y `SMTP_SECURE` se activa con `true` o puerto `465`. Como alternativa, configura `EMAIL_FROM` y `RESEND_API_KEY`. |
+| Integraciones opcionales | `GEOAPIFY_API_KEY` para el buscador de ubicaciones. Consulta la [guía de Flow](pagos-flow.md) para las variables de pagos. |
+
+La imagen fija la versión de Node y define `NEXT_TELEMETRY_DISABLED=1`.
+`NODE_OPTIONS` y `NPM_CONFIG_ENGINE_STRICT` son ajustes de Node y npm que puedes
+configurar si tu despliegue los requiere.
 
 ## Flujo de publicación
 
@@ -77,12 +93,14 @@ npm run db:status:production
 npm run db:deploy:production -- --confirm-production
 ```
 
-Estos dos comandos requieren el archivo operativo existente
-`.env.production-ops.local`; no cargan el seed.
+Define `THEIA_PRODUCTION_ENV_FILE` con la ruta al archivo productivo antes de
+ejecutarlos. El script usa `DIRECT_URL` si está disponible y, en su defecto,
+`DATABASE_URL`. Para instalaciones anteriores, conserva la opción de leer
+`THEIA_PRODUCTION_DATABASE_URL` desde `.env.production-ops.local`.
 
 ## Seed manual y excepcional
 
-En desarrollo sigue disponible `npm run db:seed -- --confirm-seed`. El seed
+En desarrollo usa `docker compose exec web npm run db:seed:container -- --confirm-seed`. El seed
 directo también exige `--confirm-seed`; puede sobrescribir planes y noticias.
 En Docker es necesario
 construir **otro target**, `seeder`, y confirmar su ejecución:
@@ -116,6 +134,27 @@ Reconstruir `migrator` y actualizar su etiqueta antes de usar este procedimiento
 - `/admin` exige sesión y rol administrador.
 - Un upload nuevo persiste después de recrear el contenedor.
 - APIs privadas y páginas de sesión no quedan cacheadas en Cloudflare.
+
+## Retornos y conciliación de Flow
+
+Con `FLOW_ENVIRONMENT=production`, publica los retornos bajo el dominio HTTPS de `AUTH_URL` a través del Nginx del VPS. Configura `FLOW_PUBLIC_URL` si usas un dominio separado para los retornos. Estos endpoints reciben avisos de Flow sin sesión de navegador y consultan el estado del pago usando las credenciales del comercio.
+
+Desde fuera del VPS, verifica el enrutamiento de los cuatro retornos. Sustituye el origen por el que efectivamente usa Flow. Cada consulta debe responder `204` y traer `X-Theia-Flow-Callback: 1`.
+
+```bash
+ORIGEN=https://theia.example
+for ruta in flowcallbackprobe/confirm flowcallbackprobe/card checkout/flowcallbackprobe/confirm checkout/flowcallbackprobe/return; do
+  curl --silent --show-error --head --max-time 10 "$ORIGEN/api/payments/flow/$ruta"
+done
+```
+
+Configura `FLOW_SYNC_SECRET` en el entorno del contenedor web y programa la conciliación cada cinco minutos en el VPS. Este ejemplo usa el archivo Compose del servidor y toma el secreto desde el contenedor. Sustituye la ruta y el nombre del servicio si tu despliegue usa otros.
+
+```cron
+*/5 * * * * flock -n /tmp/theia-flow-reconcile.lock /usr/bin/docker compose -f /ruta/al/compose.production.yml exec -T web node -e 'fetch("http://127.0.0.1:"+(process.env.PORT||"3000")+"/api/payments/flow/reconcile",{method:"POST",headers:{Authorization:"Bearer "+process.env.FLOW_SYNC_SECRET},signal:AbortSignal.timeout(240000)}).then(async r=>{console.log(r.status,await r.text());if(!r.ok)process.exitCode=1}).catch(e=>{console.error(e.message);process.exitCode=1})'
+```
+
+Supervisa la salida del cron y alerta si se repiten los fallos o faltan ejecuciones. El endpoint informa `checked` y `updated`, y responde `503` cuando una parte del lote requiere reintento. Verifica un pago de extremo a extremo antes de habilitar el comercio.
 
 ## Reverse proxy y caché
 
